@@ -9,6 +9,10 @@ import {
   RotateCcw,
   Copy,
   Check,
+  RefreshCw,
+  ShieldCheck,
+  User as UserIcon,
+  Sparkles,
 } from 'lucide-react';
 import {
   CHIME_OPTIONS,
@@ -17,6 +21,7 @@ import {
   type ChimeTone,
   type DeskSettings,
 } from '../types/desk';
+import type { PublicUser } from '../server/types';
 import { requestNotificationPermission } from '../utils/browserEffects';
 import { clampMinutes } from '../utils/timer';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -27,6 +32,9 @@ interface McpInfoResponse {
   server: { name: string; version: string };
   endpoint: string;
   authRequired: boolean;
+  requiresSignIn?: boolean;
+  mcpTokenHint?: string;
+  mcpTokenCreatedAt?: string;
   connectedClients: number;
   toolCount: number;
   tools: Array<{ name: string; description: string }>;
@@ -37,9 +45,14 @@ interface McpInfoResponse {
 interface SettingsModalProps {
   initialTab?: SettingsTab;
   settings: DeskSettings;
+  user: PublicUser | null;
+  revealedMcpToken: string | null;
   lastAgentAction?: { tool: string; summary: string; at: string } | null;
   onUpdateSettings: (partial: Partial<DeskSettings>) => void;
   onPreviewChime: (tone: ChimeTone) => void;
+  onOpenAuth: () => void;
+  onRegenerateMcpToken: () => Promise<void>;
+  onStartFresh: () => void;
   onExportJson: () => void;
   onExportCsv: () => void;
   onImportJson: (raw: string) => boolean;
@@ -51,7 +64,7 @@ interface SettingsModalProps {
 
 const SHORTCUTS = [
   { keys: 'Space', label: 'Start or pause timer' },
-  { keys: 'R', label: 'Reset current session' },
+  { keys: 'R', label: 'Reset current pomodoro' },
   { keys: 'S', label: 'Skip to next phase' },
   { keys: '1 / 2 / 3', label: 'Switch Focus / Short / Long break' },
   { keys: 'M', label: 'Mute or unmute ambient audio' },
@@ -62,9 +75,14 @@ const SHORTCUTS = [
 export function SettingsModal({
   initialTab = 'timer',
   settings,
+  user,
+  revealedMcpToken,
   lastAgentAction,
   onUpdateSettings,
   onPreviewChime,
+  onOpenAuth,
+  onRegenerateMcpToken,
+  onStartFresh,
   onExportJson,
   onExportCsv,
   onImportJson,
@@ -75,6 +93,8 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmRegen, setConfirmRegen] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [mcpInfo, setMcpInfo] = useState<McpInfoResponse | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -102,7 +122,7 @@ export function SettingsModal({
     return () => {
       cancelled = true;
     };
-  }, [tab]);
+  }, [tab, user]);
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -123,7 +143,7 @@ export function SettingsModal({
     const perm = await requestNotificationPermission();
     if (perm === 'granted') {
       onUpdateSettings({ notificationsEnabled: true });
-      onNotify('Notifications enabled for session endings.');
+      onNotify('Notifications enabled for pomodoro completions.');
     } else if (perm === 'unsupported') {
       onNotify('Notifications are not supported in this browser.');
     } else {
@@ -143,18 +163,25 @@ export function SettingsModal({
     e.target.value = '';
   };
 
+  const handleRegenerateClick = async () => {
+    setRegenerating(true);
+    try {
+      await onRegenerateMcpToken();
+      setConfirmRegen(false);
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
   const fallbackOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
   const endpointUrl = mcpInfo?.endpoint ?? `${fallbackOrigin}/mcp`;
-  const authHeaderSnippet = mcpInfo?.authRequired
-    ? ',\n      "headers": {\n        "Authorization": "Bearer YOUR_MCP_AUTH_TOKEN"\n      }'
-    : '';
-  const mcpConfigJson = `{\n  "mcpServers": {\n    "stilldesk": {\n      "url": "${endpointUrl}"${authHeaderSnippet}\n    }\n  }\n}`;
-  const curlSnippet = mcpInfo?.authRequired
-    ? `curl -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer YOUR_MCP_AUTH_TOKEN" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_desk_state","arguments":{}}}'`
-    : `curl -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_desk_state","arguments":{}}}'`;
+  const tokenPlaceholder = revealedMcpToken ?? 'YOUR_PERSONAL_MCP_TOKEN';
+  const mcpConfigJson = `{\n  "mcpServers": {\n    "stilldesk": {\n      "url": "${endpointUrl}",\n      "headers": {\n        "Authorization": "Bearer ${tokenPlaceholder}"\n      }\n    }\n  }\n}`;
+  const curlSnippet = `curl -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${tokenPlaceholder}" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_desk_state","arguments":{}}}'`;
 
   const recentAction = lastAgentAction ?? mcpInfo?.lastAgentAction ?? null;
+  const activeHint = user?.mcpTokenHint ?? mcpInfo?.mcpTokenHint ?? 'sd_mcp_••••';
 
   return (
     <div
@@ -338,7 +365,7 @@ export function SettingsModal({
 
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    Daily goal (blocks)
+                    Daily goal (pomodoros)
                   </span>
                   <input
                     type="number"
@@ -358,13 +385,13 @@ export function SettingsModal({
               <div className="space-y-3 border-t border-[var(--border)] pt-5">
                 <ToggleRow
                   label="Auto-start breaks"
-                  description="Flow gently into rest when a focus block finishes"
+                  description="Flow gently into rest when a pomodoro finishes"
                   checked={settings.autoStartBreaks}
                   onChange={(v) => onUpdateSettings({ autoStartBreaks: v })}
                 />
                 <ToggleRow
-                  label="Auto-start next focus"
-                  description="Begin the next focus session automatically after breaks"
+                  label="Auto-start next pomodoro"
+                  description="Begin the next pomodoro automatically after breaks"
                   checked={settings.autoStartFocus}
                   onChange={(v) => onUpdateSettings({ autoStartFocus: v })}
                 />
@@ -376,7 +403,7 @@ export function SettingsModal({
             <div className="space-y-5">
               <ToggleRow
                 label="Web Audio chime cues"
-                description="Play a calm synthesized tone when a session completes"
+                description="Play a calm synthesized tone when a pomodoro completes"
                 checked={settings.chimeEnabled}
                 onChange={(v) => onUpdateSettings({ chimeEnabled: v })}
               />
@@ -443,19 +470,19 @@ export function SettingsModal({
                 />
                 <ToggleRow
                   label="Gentle tick sound"
-                  description="Subtle rhythmic pulse during active focus sessions"
+                  description="Subtle rhythmic pulse during active pomodoros"
                   checked={settings.tickEnabled}
                   onChange={(v) => onUpdateSettings({ tickEnabled: v })}
                 />
                 <ToggleRow
                   label="Browser notifications"
-                  description="Notify softly when sessions finish in background tabs"
+                  description="Notify softly when pomodoros finish in background tabs"
                   checked={settings.notificationsEnabled}
                   onChange={handleToggleNotifications}
                 />
                 <ToggleRow
                   label="Keep screen awake"
-                  description="Request Screen Wake Lock during active focus sessions"
+                  description="Request Screen Wake Lock during active pomodoros"
                   checked={settings.wakeLockEnabled}
                   onChange={(v) => onUpdateSettings({ wakeLockEnabled: v })}
                 />
@@ -565,108 +592,225 @@ export function SettingsModal({
                   Model Context Protocol (MCP)
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  Connect any MCP-compatible AI agent to start or pause sessions, manage tasks,
-                  log pomodoros, save notes, tweak ambient soundscapes, and switch views live.
+                  Connect an AI agent to your private Stilldesk workspace to control the timer,
+                  manage tasks, log pomodoros, save notes, and adjust ambient audio.
                 </p>
                 {mcpError && (
                   <p className="mt-2 text-xs text-rose-600">{mcpError}</p>
                 )}
               </div>
 
-              {/* Endpoint URL */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[var(--text-primary)]">
-                    Streamable HTTP endpoint
-                  </span>
-                  <span className="text-[var(--text-muted)]">
-                    {mcpInfo?.authRequired ? 'Bearer token required' : 'Open access (set MCP_AUTH_TOKEN to protect)'}
-                    {mcpInfo?.persistent ? ' · Persisted' : ''}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={endpointUrl}
-                    aria-label="MCP endpoint URL"
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  />
+              {!user ? (
+                <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 p-5 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-focus-soft)] text-[var(--accent-focus)]">
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium text-[var(--text-primary)]">
+                        Sign in to get your personal MCP token
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                        Every account receives its own isolated, revocable Bearer token so friends
+                        and AI agents can never view or change someone else&apos;s desk.
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleCopy('url', endpointUrl)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
+                    onClick={() => {
+                      onClose();
+                      onOpenAuth();
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-focus)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-focus-hover)] cursor-pointer dark:text-[#0f1714]"
                   >
-                    {copiedKey === 'url' ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--accent-focus)]" />
+                    <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Sign in to sync &amp; use MCP</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Personal Token Card */}
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                        <ShieldCheck className="h-4 w-4 text-[var(--accent-focus)]" aria-hidden="true" />
+                        <span>Personal Bearer token</span>
+                      </div>
+                      <span
+                        className="rounded-lg bg-[var(--surface)] border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {activeHint}
+                      </span>
+                    </div>
+
+                    {revealedMcpToken ? (
+                      <div className="space-y-2 rounded-xl border border-[var(--accent-focus)]/40 bg-[var(--accent-focus-soft)]/50 p-3">
+                        <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                          Copy your token now — only a masked hint is stored afterward.
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={revealedMcpToken}
+                            aria-label="Your personal MCP Bearer token"
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]"
+                            style={{ fontFamily: 'var(--font-mono)' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCopy('token', revealedMcpToken)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--accent-focus)] px-3 text-xs font-semibold text-white cursor-pointer shrink-0 dark:text-[#0f1714]"
+                          >
+                            {copiedKey === 'token' ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>{copiedKey === 'token' ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      </div>
                     ) : (
-                      <Copy className="h-3.5 w-3.5" />
+                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        For your safety, full tokens are only displayed right after sign-up or
+                        regeneration. Lost it? Regenerate a fresh token below (the old one stops
+                        working immediately).
+                      </p>
                     )}
-                    <span>{copiedKey === 'url' ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-              </div>
 
-              {recentAction && (
-                <div className="rounded-2xl bg-[var(--accent-focus-soft)]/70 px-4 py-3 text-xs text-[var(--text-primary)]">
-                  <span className="font-medium">Last agent action:</span>{' '}
-                  {recentAction.summary}
-                  <span className="mx-1.5 text-[var(--text-muted)]" aria-hidden="true">·</span>
-                  <span className="text-[var(--text-muted)] tabular-nums">
-                    {new Date(recentAction.at).toLocaleTimeString('en-US', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!confirmRegen ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRegen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Regenerate token</span>
+                        </button>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-rose-600 dark:text-rose-400">
+                            Revoke old token &amp; issue a new one?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={regenerating}
+                            onClick={handleRegenerateClick}
+                            className="rounded-lg bg-rose-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            {regenerating ? 'Rotating...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRegen(false)}
+                            className="rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Endpoint URL */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        Streamable HTTP endpoint
+                      </span>
+                      <span className="text-[var(--text-muted)]">
+                        Scoped privately to your account
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={endpointUrl}
+                        aria-label="MCP endpoint URL"
+                        className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('url', endpointUrl)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer shrink-0"
+                      >
+                        {copiedKey === 'url' ? (
+                          <Check className="h-3.5 w-3.5 text-[var(--accent-focus)]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedKey === 'url' ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {recentAction && (
+                    <div className="rounded-2xl bg-[var(--accent-focus-soft)]/70 px-4 py-3 text-xs text-[var(--text-primary)]">
+                      <span className="font-medium">Last agent action:</span>{' '}
+                      {recentAction.summary}
+                      <span className="mx-1.5 text-[var(--text-muted)]" aria-hidden="true">·</span>
+                      <span className="text-[var(--text-muted)] tabular-nums">
+                        {new Date(recentAction.at).toLocaleTimeString('en-US', {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Client JSON snippet */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        MCP client configuration
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('config', mcpConfigJson)}
+                        className="inline-flex items-center gap-1 text-[var(--accent-focus)] hover:opacity-80 cursor-pointer"
+                      >
+                        {copiedKey === 'config' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedKey === 'config' ? 'Copied' : 'Copy JSON'}</span>
+                      </button>
+                    </div>
+                    <pre
+                      className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-[11px] leading-relaxed text-[var(--text-primary)]"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {mcpConfigJson}
+                    </pre>
+                  </div>
+
+                  {/* Quick cURL test */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        Quick JSON-RPC test
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('curl', curlSnippet)}
+                        className="inline-flex items-center gap-1 text-[var(--accent-focus)] hover:opacity-80 cursor-pointer"
+                      >
+                        {copiedKey === 'curl' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedKey === 'curl' ? 'Copied' : 'Copy command'}</span>
+                      </button>
+                    </div>
+                    <pre
+                      className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-[11px] leading-relaxed text-[var(--text-primary)]"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {curlSnippet}
+                    </pre>
+                  </div>
+                </>
               )}
-
-              {/* Client JSON snippet */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[var(--text-primary)]">
-                    MCP client configuration
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('config', mcpConfigJson)}
-                    className="inline-flex items-center gap-1 text-[var(--accent-focus)] hover:opacity-80 cursor-pointer"
-                  >
-                    {copiedKey === 'config' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedKey === 'config' ? 'Copied' : 'Copy JSON'}</span>
-                  </button>
-                </div>
-                <pre
-                  className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-[11px] leading-relaxed text-[var(--text-primary)]"
-                  style={{ fontFamily: 'var(--font-mono)' }}
-                >
-                  {mcpConfigJson}
-                </pre>
-              </div>
-
-              {/* Quick cURL test */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[var(--text-primary)]">
-                    Quick JSON-RPC test
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('curl', curlSnippet)}
-                    className="inline-flex items-center gap-1 text-[var(--accent-focus)] hover:opacity-80 cursor-pointer"
-                  >
-                    {copiedKey === 'curl' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedKey === 'curl' ? 'Copied' : 'Copy command'}</span>
-                  </button>
-                </div>
-                <pre
-                  className="overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-[11px] leading-relaxed text-[var(--text-primary)]"
-                  style={{ fontFamily: 'var(--font-mono)' }}
-                >
-                  {curlSnippet}
-                </pre>
-              </div>
 
               {/* Available tools list */}
               <div className="border-t border-[var(--border)] pt-4">
@@ -714,9 +858,9 @@ export function SettingsModal({
           {tab === 'data' && (
             <div className="space-y-5">
               <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Tasks, subtasks, streaks, sessions, notes, Brain Dump items, timer state,
-                and sound preferences persist on the Stilldesk server across reloads,
-                devices, and MCP agents—and stay cached locally for offline use.
+                {user
+                  ? `Signed in as ${user.displayName}. Your tasks, subtasks, streaks, pomodoros, notes, Brain Dump items, timer state, and preferences are stored privately for your account on the server and cached locally for offline use.`
+                  : 'You are in Guest Mode. Your tasks, pomodoros, notes, and preferences stay locally in this browser (localStorage). Sign in anytime to sync across devices and unlock your personal MCP token.'}
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5">
@@ -735,7 +879,7 @@ export function SettingsModal({
                   className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Export sessions (CSV)</span>
+                  <span>Export pomodoros (CSV)</span>
                 </button>
                 <button
                   type="button"
@@ -757,6 +901,15 @@ export function SettingsModal({
               <div className="border-t border-[var(--border)] pt-5 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
+                  onClick={onStartFresh}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent-focus)]" />
+                  <span>Start fresh</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     onResetDemoData();
                     onNotify('Starter desk data restored.');
@@ -764,7 +917,7 @@ export function SettingsModal({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Restore starter desk</span>
+                  <span>Load example tasks</span>
                 </button>
 
                 {!confirmClear ? (

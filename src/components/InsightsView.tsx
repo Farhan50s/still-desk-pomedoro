@@ -93,7 +93,7 @@ export function InsightsView({
             Focus Insights
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            A calm view of your consistency, streaks, and completed sessions.
+            A calm view of your consistency, streaks, and completed pomodoros.
           </p>
         </div>
 
@@ -112,7 +112,7 @@ export function InsightsView({
             className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-focus)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-focus-hover)] cursor-pointer dark:text-[#0f1714]"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Log session</span>
+            <span>Log pomodoro</span>
           </button>
         </div>
       </div>
@@ -124,7 +124,7 @@ export function InsightsView({
           className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3"
         >
           <div className="text-sm font-semibold text-[var(--text-primary)]">
-            Add a past focus session
+            Add a past pomodoro
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <input
@@ -132,11 +132,11 @@ export function InsightsView({
               value={manualTitle}
               onChange={(e) => setManualTitle(e.target.value)}
               placeholder="What did you focus on?"
-              aria-label="Session title"
+              aria-label="Pomodoro title"
               className="sm:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-focus)] focus:outline-none"
             />
             <select
-              aria-label="Session group"
+              aria-label="Pomodoro group"
               value={manualCategory}
               onChange={(e) =>
                 setManualCategory(e.target.value as TaskCategory | 'General')
@@ -166,7 +166,7 @@ export function InsightsView({
               value={manualReflection}
               onChange={(e) => setManualReflection(e.target.value)}
               placeholder="Optional one-line takeaway..."
-              aria-label="Session reflection"
+              aria-label="Pomodoro reflection"
               className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-focus)] focus:outline-none"
             />
             <div className="flex items-center gap-2">
@@ -182,7 +182,7 @@ export function InsightsView({
                 disabled={!manualTitle.trim()}
                 className="rounded-xl bg-[var(--accent-focus)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer dark:text-[#0f1714]"
               >
-                Save session
+                Save pomodoro
               </button>
             </div>
           </div>
@@ -207,7 +207,7 @@ export function InsightsView({
             {formatMinutesAsHours(today.todayMinutes)}
           </div>
           <div className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
-            {today.todaySessions} / {dailyGoalPomodoros} goal blocks ({goalProgress}%)
+            {today.todaySessions} / {dailyGoalPomodoros} pomodoros ({goalProgress}%)
           </div>
         </div>
 
@@ -217,7 +217,7 @@ export function InsightsView({
             {formatMinutesAsHours(weekMinutes)}
           </div>
           <div className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
-            {series.reduce((s, d) => s + d.count, 0)} sessions
+            {series.reduce((s, d) => s + d.count, 0)} pomodoros
           </div>
         </div>
 
@@ -236,7 +236,7 @@ export function InsightsView({
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-[var(--text-primary)]">
-            Daily focus rhythm
+            Daily pomodoro goal
           </span>
           <span className="text-[var(--text-secondary)] tabular-nums">
             {today.todaySessions} of {dailyGoalPomodoros} pomodoros · {goalProgress}%
@@ -259,7 +259,7 @@ export function InsightsView({
                 Past 7 days
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Focus minutes compared with your {dailyGoalMinutes}m daily rhythm
+                Focus minutes compared with your {dailyGoalMinutes}m daily goal
               </p>
             </div>
           </div>
@@ -294,7 +294,7 @@ export function InsightsView({
                   >
                     {isHovered && (
                       <div className="absolute -top-6 z-10 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] shadow-sm tabular-nums">
-                        {point.minutes}m · {point.count} {point.count === 1 ? 'block' : 'blocks'}
+                        {point.minutes}m · {point.count} {point.count === 1 ? 'pomodoro' : 'pomodoros'}
                       </div>
                     )}
                     {!isHovered && point.minutes > 0 && (
@@ -340,17 +340,17 @@ export function InsightsView({
         {/* 28-day consistency grid */}
         <section className="lg:col-span-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6">
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
-            4-week rhythm
+            4-week consistency
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Daily focus intensity over 28 days
+            Daily pomodoros over 28 days
           </p>
 
           <div className="mt-6 grid grid-cols-7 gap-2">
             {heatmap.map((cell) => (
               <div
                 key={cell.dateKey}
-                title={`${cell.displayDate}: ${cell.minutes}m (${cell.count} blocks)`}
+                title={`${cell.displayDate}: ${cell.minutes}m (${cell.count} ${cell.count === 1 ? 'pomodoro' : 'pomodoros'})`}
                 className={`aspect-square rounded-lg transition-transform hover:scale-110 ${
                   cell.isToday ? 'ring-2 ring-[var(--accent-focus)] ring-offset-2 ring-offset-[var(--surface)]' : ''
                 }`}
@@ -385,7 +385,7 @@ export function InsightsView({
 
           {categories.length === 0 ? (
             <p className="mt-6 text-xs text-[var(--text-muted)]">
-              Complete a session to see group distribution.
+              Complete a pomodoro to see group distribution.
             </p>
           ) : (
             <div className="mt-5 space-y-4">
@@ -413,16 +413,16 @@ export function InsightsView({
 
         <section className="lg:col-span-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6">
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
-            Recent sessions
+            Recent pomodoros
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Your latest completed study blocks
+            Your latest completed pomodoros
           </p>
 
           <ul className="mt-4 divide-y divide-[var(--border)]">
             {focusSessions.length === 0 ? (
               <li className="py-8 text-center text-xs text-[var(--text-muted)]">
-                No completed focus sessions yet.
+                No completed pomodoros yet.
               </li>
             ) : (
               focusSessions.slice(0, 10).map((session) => {
@@ -442,7 +442,7 @@ export function InsightsView({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-[var(--text-primary)]">
-                        {session.taskTitle || 'Unlinked focus block'}
+                        {session.taskTitle || 'Unlinked pomodoro'}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
                         <span>{session.category}</span>
@@ -463,7 +463,7 @@ export function InsightsView({
                       <button
                         type="button"
                         onClick={() => onDeleteSession(session.id)}
-                        aria-label={`Delete session "${session.taskTitle}"`}
+                        aria-label={`Delete pomodoro "${session.taskTitle}"`}
                         className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--surface-subtle)] hover:text-rose-600 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

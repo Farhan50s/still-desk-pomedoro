@@ -74,7 +74,7 @@ export function getModeLabel(mode: TimerMode): string {
 export function getModePrompt(mode: TimerMode): string {
   switch (mode) {
     case 'focus':
-      return 'One gentle block at a time.';
+      return 'One gentle pomodoro at a time.';
     case 'shortBreak':
       return 'Soften your gaze and stretch.';
     case 'longBreak':

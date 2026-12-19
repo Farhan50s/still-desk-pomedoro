@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal, Sun, Moon, Wind, Check, X, Plug, ShieldCheck } from 'lucide-react';
+import { Check, X, Plug, Sparkles } from 'lucide-react';
 import {
   type AmbientChannelId,
   type AppView,
@@ -16,7 +16,6 @@ import {
   calculateProgress,
   calculateRemainingFromEnd,
   getModeDurationSeconds,
-  getModeLabel,
   getNextModeAfterCompletion,
 } from './utils/timer';
 import {
@@ -46,7 +45,6 @@ import {
 import { TopBar } from './components/TopBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { SoundscapeDrawer } from './components/SoundscapeDrawer';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TimerRing } from './components/TimerRing';
 import { AmbientMixer } from './components/AmbientMixer';
@@ -56,9 +54,29 @@ import { TasksView } from './components/TasksView';
 import { InsightsView } from './components/InsightsView';
 import { NotesView } from './components/NotesView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { AuthModal } from './components/AuthModal';
 import { BreathingPacer } from './components/BreathingPacer';
 import { ZenOverlay } from './components/ZenOverlay';
 import type { AgentActionEvent, ServerDeskSnapshot } from './mcp/types';
+import type { PublicUser } from './server/types';
+
+const WELCOME_DISMISSED_KEY = 'stilldesk_welcome_dismissed_v1';
+
+function loadWelcomeDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(WELCOME_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveWelcomeDismissed(): void {
+  try {
+    window.localStorage.setItem(WELCOME_DISMISSED_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -102,7 +120,16 @@ export default function App() {
   const [toast, setToast] = useState<{ message: string; isAgent?: boolean } | null>(null);
   const [pendingReflectionSessionId, setPendingReflectionSessionId] = useState<string | null>(null);
   const [reflectionDraft, setReflectionDraft] = useState('');
-  const [mcpAuthRequired, setMcpAuthRequired] = useState(false);
+
+  // Guest Mode + Multi-user account state
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [revealedMcpToken, setRevealedMcpToken] = useState<string | null>(null);
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() =>
+    loadWelcomeDismissed(),
+  );
+
   const [mcpRecentActive, setMcpRecentActive] = useState(false);
   const [lastAgentAction, setLastAgentAction] = useState<{
     tool: string;
@@ -144,7 +171,7 @@ export default function App() {
     }, 60_000);
   }, []);
 
-  // Persist desk data locally whenever it changes
+  // Persist desk data locally whenever it changes (Guest Mode source of truth + offline cache)
   useEffect(() => {
     saveDeskData(desk);
   }, [desk]);
@@ -161,24 +188,21 @@ export default function App() {
     });
   }, [mode, totalSeconds, remainingSeconds, isRunning, cycleCount]);
 
-  // Fetch MCP status metadata (never returns secrets)
+  // Check active session on mount (no login wall — Guest Mode works immediately if null)
   useEffect(() => {
-    fetch('/api/mcp/info')
+    let cancelled = false;
+    fetch('/api/auth/me')
       .then((res) => (res.ok ? res.json() : null))
-      .then((info: { authRequired?: boolean; lastAgentAction?: { tool: string; summary: string; at: string } | null } | null) => {
-        if (!info) return;
-        setMcpAuthRequired(Boolean(info.authRequired));
-        if (info.lastAgentAction) {
-          setLastAgentAction(info.lastAgentAction);
-          const ageMs = Date.now() - Date.parse(info.lastAgentAction.at);
-          if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 5 * 60_000) {
-            setMcpRecentActive(true);
-          }
-        }
+      .then((data: { user?: PublicUser | null } | null) => {
+        if (cancelled) return;
+        setUser(data?.user ?? null);
       })
       .catch(() => {
-        // Offline mode stays local-first
+        // Offline stays cleanly in Guest Mode
       });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const applyServerSnapshot = useCallback((snapshot: ServerDeskSnapshot) => {
@@ -203,8 +227,12 @@ export default function App() {
     }, 350);
   }, []);
 
-  // Subscribe to persisted server state & real-time MCP events via SSE
+  // Subscribe to isolated per-user SSE updates ONLY when signed in (avoids 401 noise in Guest Mode)
   useEffect(() => {
+    if (!user) {
+      hydratedRef.current = false;
+      return;
+    }
     const clientId = clientIdRef.current;
     const fallbackTimer = window.setTimeout(() => {
       hydratedRef.current = true;
@@ -279,11 +307,11 @@ export default function App() {
       window.clearTimeout(fallbackTimer);
       es.close();
     };
-  }, [applyServerSnapshot, notify, markMcpActivity]);
+  }, [user, applyServerSnapshot, notify, markMcpActivity]);
 
-  // Debounced sync of user-initiated changes to the persisted backend store
+  // Debounced sync of user-initiated changes to the isolated backend store (signed-in only)
   useEffect(() => {
-    if (!hydratedRef.current || suppressSyncRef.current) return;
+    if (!user || !hydratedRef.current || suppressSyncRef.current) return;
     if (syncTimeoutRef.current !== null) {
       window.clearTimeout(syncTimeoutRef.current);
     }
@@ -293,6 +321,7 @@ export default function App() {
         headers: {
           'Content-Type': 'application/json',
           'X-Client-Id': clientIdRef.current,
+          'X-Requested-With': 'Stilldesk',
         },
         body: JSON.stringify({
           activeView,
@@ -316,7 +345,7 @@ export default function App() {
         window.clearTimeout(syncTimeoutRef.current);
       }
     };
-  }, [desk, activeView, mode, totalSeconds, isRunning, cycleCount, pausedSyncToken]);
+  }, [user, desk, activeView, mode, totalSeconds, isRunning, cycleCount, pausedSyncToken]);
 
   // Sync Tailwind v4 dark mode class & mobile browser theme-color status bar
   useEffect(() => {
@@ -418,10 +447,10 @@ export default function App() {
 
       if (settings.notificationsEnabled) {
         sendDeskNotification(
-          completedMode === 'focus' ? 'Focus session complete' : 'Break finished',
+          completedMode === 'focus' ? 'Pomodoro complete' : 'Break finished',
           completedMode === 'focus'
             ? `Time for a gentle ${nextMode === 'longBreak' ? 'long' : 'short'} break.`
-            : 'Ready to return to your desk when you are.',
+            : 'Ready for your next pomodoro when you are.',
         );
       }
 
@@ -434,7 +463,7 @@ export default function App() {
           durationMinutes: loggedMinutes,
           completedAt: new Date().toISOString(),
           taskId: activeTask?.id ?? null,
-          taskTitle: activeTask?.title ?? 'Unlinked focus block',
+          taskTitle: activeTask?.title ?? 'Unlinked pomodoro',
           category: activeTask?.category ?? 'General',
           reflection: '',
         };
@@ -451,9 +480,9 @@ export default function App() {
         }));
         setPendingReflectionSessionId(newSessionId);
         setReflectionDraft('');
-        notify(`Logged ${loggedMinutes}m focus block.`);
+        notify(`Logged ${loggedMinutes}m pomodoro.`);
       } else {
-        notify('Break complete. Ready for your next focus block.');
+        notify('Break complete. Ready for your next pomodoro.');
       }
     }
 
@@ -926,7 +955,7 @@ export default function App() {
         reflection: entry.reflection,
       };
       setDesk((prev) => ({ ...prev, sessions: [session, ...prev.sessions] }));
-      notify('Session added to your log.');
+      notify('Pomodoro added to your log.');
     },
     [notify],
   );
@@ -984,6 +1013,99 @@ export default function App() {
     return true;
   };
 
+  // Account & Start Fresh handlers
+  const handleDismissWelcome = useCallback(() => {
+    setWelcomeDismissed(true);
+    saveWelcomeDismissed();
+  }, []);
+
+  const handleStartFresh = useCallback(() => {
+    endTimestampRef.current = null;
+    setIsRunning(false);
+    setCycleCount(1);
+    setDesk((prev) => createEmptyDeskData(prev.settings));
+    setMode('focus');
+    const secs = getModeDurationSeconds('focus', desk.settings);
+    setTotalSeconds(secs);
+    setRemainingSeconds(secs);
+    setWelcomeDismissed(true);
+    saveWelcomeDismissed();
+    notify('Started fresh with a clean desk.');
+  }, [desk.settings, notify]);
+
+  const handleAuthSuccess = useCallback(
+    (payload: {
+      user: PublicUser;
+      snapshot: ServerDeskSnapshot;
+      mcpToken?: string;
+      isNewSignup: boolean;
+    }) => {
+      setUser(payload.user);
+      setAuthModalOpen(false);
+      applyServerSnapshot(payload.snapshot);
+      hydratedRef.current = true;
+      if (payload.mcpToken) {
+        setRevealedMcpToken(payload.mcpToken);
+      }
+      if (payload.isNewSignup) {
+        setSettingsTab('mcp');
+        setSettingsOpen(true);
+        notify(`Welcome, ${payload.user.displayName}! Your personal MCP token is ready.`);
+      } else {
+        notify(`Signed in as ${payload.user.displayName}.`);
+      }
+    },
+    [applyServerSnapshot, notify],
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'Stilldesk' },
+      });
+    } catch {
+      // Proceed locally even if offline
+    }
+    setUser(null);
+    setRevealedMcpToken(null);
+    setLastAgentAction(null);
+    setMcpRecentActive(false);
+    hydratedRef.current = false;
+    notify('Signed out. Back in Guest Mode.');
+  }, [notify]);
+
+  const handleRegenerateMcpToken = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/mcp-token/regenerate', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'Stilldesk' },
+      });
+      if (!res.ok) {
+        notify('Could not regenerate token. Please sign in again.');
+        return;
+      }
+      const data = (await res.json()) as {
+        mcpToken: string;
+        mcpTokenHint: string;
+        mcpTokenCreatedAt: string;
+      };
+      setRevealedMcpToken(data.mcpToken);
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              mcpTokenHint: data.mcpTokenHint,
+              mcpTokenCreatedAt: data.mcpTokenCreatedAt,
+            }
+          : prev,
+      );
+      notify('New personal MCP token issued. Old token revoked.');
+    } catch {
+      notify('Unable to reach server to regenerate token.');
+    }
+  }, [notify]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -996,7 +1118,8 @@ export default function App() {
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (breathingOpen) setBreathingOpen(false);
+        if (authModalOpen) setAuthModalOpen(false);
+        else if (breathingOpen) setBreathingOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (zenOpen) setZenOpen(false);
         return;
@@ -1026,6 +1149,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    authModalOpen,
     breathingOpen,
     settingsOpen,
     zenOpen,
@@ -1064,137 +1188,106 @@ export default function App() {
           setSettingsTab('timer');
           setSettingsOpen(true);
         }}
-        mcpAuthRequired={mcpAuthRequired}
+        user={user}
+        onOpenAuth={() => {
+          setAuthMode('login');
+          setAuthModalOpen(true);
+        }}
+        onLogout={handleLogout}
         mcpRecentActive={mcpRecentActive}
       />
 
-      <main className="mx-auto max-w-[1200px] px-4 py-5 sm:px-8 sm:py-9 pb-32 md:pb-9">
-        {/* Quiet workspace utility bar */}
-        <div className="mb-5 sm:mb-7 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-          <div className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)] tabular-nums">
-            <span>{streaks.currentStreak}-day streak</span>
-            <span aria-hidden="true">·</span>
-            <span>{formatMinutesAsHours(todayStats.todayMinutes)} today</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {todayStats.todaySessions}/{desk.settings.dailyGoalPomodoros} goal ({goalPct}%)
-            </span>
-          </div>
-
-          <div className="hidden md:flex items-center gap-2">
-            <PWAInstallButton />
-
-            <button
-              type="button"
-              onClick={() => setBreathingOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              <Wind className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Breathe</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({ darkMode: !desk.settings.darkMode })
-              }
-              aria-label={
-                desk.settings.darkMode ? 'Switch to light theme' : 'Switch to dark theme'
-              }
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              {desk.settings.darkMode ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsTab('mcp');
-                setSettingsOpen(true);
-              }}
-              title={
-                mcpAuthRequired
-                  ? lastAgentAction
-                    ? `MCP Protected · Last agent: ${lastAgentAction.summary}`
-                    : 'MCP Protected (Bearer token required)'
-                  : lastAgentAction
-                    ? `MCP Open · Last agent: ${lastAgentAction.summary}`
-                    : 'MCP Open access (set MCP_AUTH_TOKEN to protect)'
-              }
-              aria-label={`AI and MCP settings (${mcpAuthRequired ? 'protected' : 'open access'}${mcpRecentActive ? ', recent agent activity' : ''})`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              {mcpAuthRequired ? (
-                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-focus)]" aria-hidden="true" />
-              ) : (
-                <Plug className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>MCP</span>
-              <span
-                aria-hidden="true"
-                className={`h-1.5 w-1.5 rounded-full transition-colors ${
-                  mcpRecentActive
-                    ? 'bg-[var(--accent-focus)]'
-                    : mcpAuthRequired
-                      ? 'bg-emerald-500/80'
-                      : 'bg-amber-500/75'
-                }`}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsTab('timer');
-                setSettingsOpen(true);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Preferences</span>
-            </button>
-          </div>
-        </div>
-
+      <main className="mx-auto max-w-[1200px] px-4 py-5 sm:px-8 sm:py-8 pb-32 md:pb-9">
         {/* Active View */}
         {activeView === 'focus' && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-            {/* Primary Left Column: Timer + Ambient Soundscape */}
-            <div className="lg:col-span-7 space-y-6">
-              <TimerRing
-                mode={mode}
-                remainingSeconds={remainingSeconds}
-                totalSeconds={totalSeconds}
-                isRunning={isRunning}
-                cycleCount={cycleCount}
-                longBreakInterval={desk.settings.longBreakInterval}
-                activeTask={activeTask}
-                onSelectMode={handleSelectMode}
-                onToggleRun={handleToggleRun}
-                onReset={handleReset}
-                onSkip={handleSkip}
-                onAdjustSeconds={handleAdjustSeconds}
-                onOpenBreathing={() => setBreathingOpen(true)}
-                onGoToTasks={() => setActiveView('tasks')}
-              />
+          <div className="space-y-5">
+            {/* Calm inline streak/goal summary + optional Start fresh */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums">
+                <span>{streaks.currentStreak}-day streak</span>
+                <span aria-hidden="true">·</span>
+                <span>{formatMinutesAsHours(todayStats.todayMinutes)} today</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {todayStats.todaySessions}/{desk.settings.dailyGoalPomodoros} pomodoros ({goalPct}%)
+                </span>
+              </div>
 
-              {/* Optional calm reflection capture right after a focus session */}
-              {pendingReflectionSessionId && (
-                <form
-                  onSubmit={handleSaveReflection}
-                  className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-3 sm:flex-row sm:items-center"
+              {welcomeDismissed && (desk.tasks.length > 0 || desk.sessions.length > 0) && (
+                <button
+                  type="button"
+                  onClick={handleStartFresh}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
-                  <div className="flex-1 min-w-0">
-                    <label
-                      htmlFor="reflection-input"
-                      className="block text-xs font-medium text-[var(--text-primary)]"
-                    >
-                      Quick reflection from that {getModeLabel('focus').toLowerCase()} block
-                    </label>
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>Start fresh</span>
+                </button>
+              )}
+            </div>
+
+            {/* Lightweight dismissible 3-step welcome hint for first-time visits */}
+            {!welcomeDismissed && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/80 px-4 py-3 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium text-[var(--text-primary)]">Quick start:</span>
+                  <span>1. Add a task</span>
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">→</span>
+                  <span>2. Press Start</span>
+                  <span aria-hidden="true" className="text-[var(--text-muted)]">→</span>
+                  <span>3. Take a calm break</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleStartFresh}
+                    className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent-focus)] hover:bg-[var(--accent-focus-soft)]/60 cursor-pointer"
+                  >
+                    Start fresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissWelcome}
+                    className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Got it
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+              {/* Primary Left Column: Timer + Ambient Soundscape */}
+              <div className="lg:col-span-7 space-y-6">
+                <TimerRing
+                  mode={mode}
+                  remainingSeconds={remainingSeconds}
+                  totalSeconds={totalSeconds}
+                  isRunning={isRunning}
+                  cycleCount={cycleCount}
+                  longBreakInterval={desk.settings.longBreakInterval}
+                  activeTask={activeTask}
+                  onSelectMode={handleSelectMode}
+                  onToggleRun={handleToggleRun}
+                  onReset={handleReset}
+                  onSkip={handleSkip}
+                  onAdjustSeconds={handleAdjustSeconds}
+                  onOpenBreathing={() => setBreathingOpen(true)}
+                  onGoToTasks={() => setActiveView('tasks')}
+                />
+
+                {/* Optional calm reflection capture right after a completed pomodoro */}
+                {pendingReflectionSessionId && (
+                  <form
+                    onSubmit={handleSaveReflection}
+                    className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-3 sm:flex-row sm:items-center"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="reflection-input"
+                        className="block text-xs font-medium text-[var(--text-primary)]"
+                      >
+                        Quick reflection from that pomodoro
+                      </label>
                     <input
                       id="reflection-input"
                       type="text"
@@ -1262,6 +1355,7 @@ export default function App() {
                 onDelete={handleDeleteScratch}
               />
             </div>
+            </div>
           </div>
         )}
 
@@ -1301,6 +1395,7 @@ export default function App() {
         {activeView === 'notes' && (
           <NotesView
             notes={desk.notes}
+            isSynced={Boolean(user)}
             onCreateNote={handleCreateNote}
             onUpdateNote={handleUpdateNote}
             onDeleteNote={handleDeleteNote}
@@ -1309,7 +1404,7 @@ export default function App() {
       </main>
 
       <footer className="mx-auto max-w-[1200px] px-5 pb-28 md:pb-10 pt-2 sm:px-8 text-center text-xs text-[var(--text-muted)]">
-        Stilldesk · Quiet synced study space.
+        Stilldesk · {user ? 'Synced privately to your account.' : 'Guest Mode · saved in your browser.'}
         <span className="desktop-hint">
           {' '}
           Press{' '}
@@ -1346,9 +1441,17 @@ export default function App() {
         <SettingsModal
           initialTab={settingsTab}
           settings={desk.settings}
+          user={user}
+          revealedMcpToken={revealedMcpToken}
           lastAgentAction={lastAgentAction}
           onUpdateSettings={handleUpdateSettings}
           onPreviewChime={handlePreviewChime}
+          onOpenAuth={() => {
+            setAuthMode('login');
+            setAuthModalOpen(true);
+          }}
+          onRegenerateMcpToken={handleRegenerateMcpToken}
+          onStartFresh={handleStartFresh}
           onExportJson={handleExportJson}
           onExportCsv={handleExportCsv}
           onImportJson={handleImportJson}
@@ -1363,6 +1466,15 @@ export default function App() {
           }}
           onClose={() => setSettingsOpen(false)}
           onNotify={notify}
+        />
+      )}
+
+      {authModalOpen && (
+        <AuthModal
+          initialMode={authMode}
+          guestDesk={desk}
+          onSuccess={handleAuthSuccess}
+          onClose={() => setAuthModalOpen(false)}
         />
       )}
 

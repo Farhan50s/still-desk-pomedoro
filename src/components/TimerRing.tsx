@@ -114,7 +114,7 @@ export function TimerRing({
         <span>{getModePrompt(mode)}</span>
         <span aria-hidden="true">·</span>
         <span className="tabular-nums">
-          Block {displayBlock} of {safeInterval}
+          Pomodoro {displayBlock} of {safeInterval}
         </span>
       </p>
 
@@ -176,7 +176,7 @@ export function TimerRing({
           <div className="mt-3 text-xs font-medium text-[var(--text-secondary)]">
             {isRunning
               ? mode === 'focus'
-                ? 'In session'
+                ? 'In pomodoro'
                 : 'Resting'
               : remainingSeconds < totalSeconds && remainingSeconds > 0
                 ? 'Paused'
@@ -211,7 +211,7 @@ export function TimerRing({
       {/* Cycle dot progression */}
       <div
         className="mt-3.5 sm:mt-5 flex items-center gap-2"
-        aria-label={`${positionInCycle} of ${safeInterval} focus blocks completed in current cycle`}
+        aria-label={`${positionInCycle} of ${safeInterval} pomodoros completed in current cycle`}
       >
         {Array.from({ length: safeInterval }).map((_, i) => {
           const done = i < positionInCycle || (mode === 'longBreak' && positionInCycle === 0);

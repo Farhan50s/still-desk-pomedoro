@@ -124,7 +124,7 @@ export function InlineTaskList({
 
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Est. blocks
+                Pomodoros
               </span>
               <div className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)]">
                 <button

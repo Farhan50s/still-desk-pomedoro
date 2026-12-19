@@ -5,6 +5,7 @@ import { countWords } from '../utils/stats';
 
 interface NotesViewProps {
   notes: StudyNote[];
+  isSynced?: boolean;
   onCreateNote: (template?: { title: string; content: string; category: TaskCategory | 'Journal' }) => string;
   onUpdateNote: (id: string, partial: Partial<StudyNote>) => void;
   onDeleteNote: (id: string) => void;
@@ -24,16 +25,17 @@ const TEMPLATES: Array<{
       'Main priority today:\n- \n\nDistractions to leave aside:\n- \n\nOne thing that would make today feel complete:\n- ',
   },
   {
-    label: 'Session Reflection',
+    label: 'Pomodoro Reflection',
     title: 'Study reflection',
     category: 'Study',
     content:
-      'What clicked during this session:\n- \n\nOpen questions for next block:\n- \n\nEnergy level & pace notes:\n- ',
+      'What clicked during this pomodoro:\n- \n\nOpen questions for next pomodoro:\n- \n\nEnergy level & pace notes:\n- ',
   },
 ];
 
 export function NotesView({
   notes,
+  isSynced = false,
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
@@ -86,7 +88,7 @@ export function NotesView({
             Study Notes
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            A quiet notebook for session takeaways, outlines, and reflections.
+            A quiet notebook for pomodoro takeaways, outlines, and reflections.
           </p>
         </div>
 
@@ -280,7 +282,7 @@ export function NotesView({
                   {readMinutes} min read
                 </span>
                 <span>
-                  Saved locally ·{' '}
+                  {isSynced ? 'Synced to account' : 'Saved locally'} ·{' '}
                   {new Date(activeNote.updatedAt).toLocaleTimeString('en-US', {
                     hour: 'numeric',
                     minute: '2-digit',
