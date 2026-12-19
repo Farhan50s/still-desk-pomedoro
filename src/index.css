@@ -1,0 +1,219 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --canvas: #f4f7f5;
+  --surface: #ffffff;
+  --surface-subtle: #edf2ef;
+  --surface-hover: #e5ece8;
+  --border: #dde5e0;
+  --border-strong: #c8d3cc;
+  --text-primary: #1a2421;
+  --text-secondary: #51615b;
+  --text-muted: #6c7c76;
+  --accent-focus: #346656;
+  --accent-focus-hover: #285144;
+  --accent-focus-soft: #e6efeb;
+  --accent-short: #3e6480;
+  --accent-short-hover: #315067;
+  --accent-short-soft: #e7eff5;
+  --accent-long: #635378;
+  --accent-long-hover: #4f4261;
+  --accent-long-soft: #eeebf2;
+}
+
+.dark {
+  --canvas: #101513;
+  --surface: #171e1c;
+  --surface-subtle: #1e2724;
+  --surface-hover: #26312d;
+  --border: #25302c;
+  --border-strong: #35443f;
+  --text-primary: #ebf0ee;
+  --text-secondary: #9aaba5;
+  --text-muted: #788a84;
+  --accent-focus: #6ca893;
+  --accent-focus-hover: #82b8a5;
+  --accent-focus-soft: #1d2f29;
+  --accent-short: #79a7c7;
+  --accent-short-hover: #90b8d4;
+  --accent-short-soft: #1b2833;
+  --accent-long: #a592bd;
+  --accent-long-hover: #b6a5cc;
+  --accent-long-soft: #262030;
+}
+
+@layer base {
+  html {
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent-focus);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft calm range sliders */
+input[type="range"].calm-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+  cursor: pointer;
+}
+
+input[type="range"].calm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-focus);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].calm-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+input[type="range"].calm-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-focus);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+/* Gentle breathing ring halo during active focus */
+@keyframes calm-breathe {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(1.02);
+  }
+}
+
+.animate-calm-breathe {
+  animation: calm-breathe 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-calm-breathe {
+    animation: none;
+    opacity: 0.25;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Larger thumb target on touch screens */
+@media (pointer: coarse) {
+  input[type="range"].calm-slider {
+    height: 6px;
+  }
+  input[type="range"].calm-slider::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
+  input[type="range"].calm-slider::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* Show keyboard shortcut hints only on hover/fine-pointer desktop devices */
+.desktop-hint {
+  display: none;
+}
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .desktop-hint {
+    display: inline;
+  }
+}
+
+/* Soft bottom-sheet entrance on mobile */
+@keyframes sheet-slide-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up {
+    animation: none;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.bottom-nav-offset {
+  bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
+
