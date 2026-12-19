@@ -1,6 +1,10 @@
-export type TimerMode = 'focus' | 'shortBreak' | 'longBreak';
+export type TimerMode = 'focus' | 'shortBreak' | 'longBreak' | 'flowtime';
 
-export type AppView = 'focus' | 'tasks' | 'insights' | 'notes';
+export type AppView = 'focus' | 'tasks' | 'tags' | 'insights' | 'notes';
+
+export type DeskTheme = 'light' | 'paper' | 'dark';
+
+export type TagColorId = 'sage' | 'sky' | 'plum' | 'amber' | 'rose' | 'slate';
 
 export type ChimeTone = 'bowl' | 'bell' | 'marimba' | 'chime';
 
@@ -30,6 +34,28 @@ export interface Subtask {
   done: boolean;
 }
 
+export interface DeskTag {
+  id: string;
+  name: string;
+  color: TagColorId;
+  createdAt: string;
+}
+
+export const TAG_COLORS: Array<{
+  id: TagColorId;
+  label: string;
+  swatch: string;
+  soft: string;
+  text: string;
+}> = [
+  { id: 'sage', label: 'Sage', swatch: '#346656', soft: '#e6efeb', text: '#244a3e' },
+  { id: 'sky', label: 'Mist Blue', swatch: '#3e6480', soft: '#e7eff5', text: '#2c4a61' },
+  { id: 'plum', label: 'Heather', swatch: '#635378', soft: '#eeebf2', text: '#4a3d5b' },
+  { id: 'amber', label: 'Warm Clay', swatch: '#a36b3c', soft: '#f4ece3', text: '#754b27' },
+  { id: 'rose', label: 'Soft Rose', swatch: '#9c5660', soft: '#f5e9eb', text: '#733b43' },
+  { id: 'slate', label: 'Stone', swatch: '#5e6b66', soft: '#edf0ee', text: '#414c48' },
+];
+
 export interface Task {
   id: string;
   title: string;
@@ -40,6 +66,7 @@ export interface Task {
   priority: boolean;
   note: string;
   subtasks: Subtask[];
+  tagIds?: string[];
   createdAt: string;
 }
 
@@ -60,6 +87,8 @@ export interface StudyNote {
   content: string;
   category: TaskCategory | 'Journal';
   pinned: boolean;
+  linkedTaskId?: string | null;
+  tagIds?: string[];
   updatedAt: string;
   createdAt: string;
 }
@@ -115,6 +144,7 @@ export interface DeskSettings {
   autoStartBreaks: boolean;
   autoStartFocus: boolean;
   chimeEnabled: boolean;
+  celebrationSoundEnabled?: boolean;
   chimeTone: ChimeTone;
   chimeVolume: number; // 0 to 1
   halfwayCue: boolean;
@@ -124,7 +154,9 @@ export interface DeskSettings {
   notificationsEnabled: boolean;
   wakeLockEnabled: boolean;
   darkMode: boolean;
+  theme?: DeskTheme;
   zenBackdrop: BackdropId;
+  unlockAllFeatures?: boolean;
 }
 
 export interface DeskData {
@@ -135,6 +167,9 @@ export interface DeskData {
   sessions: FocusSession[];
   notes: StudyNote[];
   scratchpad: ScratchItem[];
+  tags?: DeskTag[];
+  /** ISO timestamps for newly unlocked features (shown with a soft "New" badge for 24 hours). */
+  unlockBadges?: Record<string, string>;
 }
 
 export const AMBIENT_CHANNELS: Array<{
@@ -193,6 +228,7 @@ export const DEFAULT_SETTINGS: DeskSettings = {
   autoStartBreaks: false,
   autoStartFocus: false,
   chimeEnabled: true,
+  celebrationSoundEnabled: true,
   chimeTone: 'bowl',
   chimeVolume: 0.65,
   halfwayCue: false,
@@ -209,5 +245,7 @@ export const DEFAULT_SETTINGS: DeskSettings = {
   notificationsEnabled: false,
   wakeLockEnabled: false,
   darkMode: false,
+  theme: 'light',
   zenBackdrop: 'morning',
+  unlockAllFeatures: false,
 };

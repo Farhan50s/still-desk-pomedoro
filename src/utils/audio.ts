@@ -395,6 +395,57 @@ class CalmAudioEngine {
       playPartial(1318.51, 0.36, 2.4, 0.22, 'sine');
     }
   }
+
+  /**
+   * Warm, gentle major-9th ascending chord for Quiet Journey level-ups.
+   * Uses soft sine + quiet triangle shimmer with no harsh transients.
+   */
+  public playCelebrationChord(volume = 0.55): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const master = ctx.createGain();
+    const safeVol = Math.max(0.02, Math.min(1, volume));
+    master.gain.setValueAtTime(safeVol * 0.34, now);
+    master.connect(ctx.destination);
+
+    // Gentle lowpass warmth so upper harmonics feel airy, never sharp
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2400, now);
+    filter.Q.setValueAtTime(0.6, now);
+    filter.connect(master);
+
+    const notes: Array<{
+      freq: number;
+      delay: number;
+      duration: number;
+      level: number;
+      type: OscillatorType;
+    }> = [
+      // F major 9 voicing (calm, open, heartfelt)
+      { freq: 349.23, delay: 0.0, duration: 2.8, level: 0.34, type: 'sine' }, // F4
+      { freq: 440.0, delay: 0.14, duration: 2.6, level: 0.28, type: 'sine' }, // A4
+      { freq: 523.25, delay: 0.28, duration: 2.5, level: 0.26, type: 'sine' }, // C5
+      { freq: 659.25, delay: 0.42, duration: 2.6, level: 0.22, type: 'triangle' }, // E5
+      { freq: 783.99, delay: 0.56, duration: 2.9, level: 0.18, type: 'sine' }, // G5
+      { freq: 1046.5, delay: 0.72, duration: 2.4, level: 0.1, type: 'sine' }, // C6 soft bloom
+    ];
+
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = note.type;
+      osc.frequency.setValueAtTime(note.freq, now + note.delay);
+      gain.gain.setValueAtTime(0.0001, now + note.delay);
+      gain.gain.linearRampToValueAtTime(note.level, now + note.delay + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.delay + note.duration);
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(now + note.delay);
+      osc.stop(now + note.delay + note.duration + 0.08);
+    }
+  }
 }
 
 export const calmAudio = new CalmAudioEngine();

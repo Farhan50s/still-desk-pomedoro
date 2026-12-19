@@ -242,14 +242,31 @@ export function createSeedData(): DeskData {
     },
   ];
 
+  const tags = [
+    { id: 'tag-thesis', name: 'Thesis', color: 'sage' as const, createdAt: isoDaysAgo(4, 9, 0) },
+    { id: 'tag-exam', name: 'Exam Prep', color: 'sky' as const, createdAt: isoDaysAgo(3, 10, 0) },
+    { id: 'tag-weekly', name: 'Weekly', color: 'amber' as const, createdAt: isoDaysAgo(2, 11, 0) },
+  ];
+
+  tasks[0].tagIds = ['tag-thesis'];
+  tasks[1].tagIds = ['tag-exam'];
+  tasks[3].tagIds = ['tag-weekly'];
+  notes[1].linkedTaskId = 'task-2';
+  notes[1].tagIds = ['tag-exam'];
+
   return {
     version: 1,
-    settings: { ...DEFAULT_SETTINGS, ambientVolumes: { ...DEFAULT_SETTINGS.ambientVolumes } },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ambientVolumes: { ...DEFAULT_SETTINGS.ambientVolumes },
+      unlockAllFeatures: true,
+    },
     tasks,
     activeTaskId: 'task-1',
     sessions,
     notes,
     scratchpad,
+    tags,
   };
 }
 
@@ -266,5 +283,7 @@ export function createEmptyDeskData(preserveSettings = DEFAULT_SETTINGS): DeskDa
     sessions: [],
     notes: [],
     scratchpad: [],
+    tags: [],
+    unlockBadges: {},
   };
 }

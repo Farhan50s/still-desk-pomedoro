@@ -16,9 +16,11 @@ export function updateDocumentTitle(
   document.title = `${formatTime(remainingSeconds)} · ${getModeLabel(mode)} — Stilldesk`;
 }
 
-export function updateThemeColorMeta(darkMode: boolean): void {
+export function updateThemeColorMeta(theme: 'light' | 'paper' | 'dark' | boolean): void {
   if (typeof document === 'undefined') return;
-  const color = darkMode ? '#101513' : '#f4f7f5';
+  const resolved = typeof theme === 'boolean' ? (theme ? 'dark' : 'light') : theme;
+  const color =
+    resolved === 'dark' ? '#101513' : resolved === 'paper' ? '#f8f3ea' : '#f4f7f5';
   let meta = document.querySelector<HTMLMetaElement>("meta[name='theme-color']");
   if (!meta) {
     meta = document.createElement('meta');
@@ -35,7 +37,7 @@ export function updateDynamicFavicon(
 ): void {
   if (typeof document === 'undefined') return;
   const color =
-    mode === 'focus'
+    mode === 'focus' || mode === 'flowtime'
       ? '#346656'
       : mode === 'shortBreak'
         ? '#3e6480'

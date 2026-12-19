@@ -29,5 +29,28 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Start Focus",
+      "short_name": "Focus",
+      "description": "Jump straight into a calm Pomodoro timer.",
+      "url": "/?action=focus",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Open Tasks",
+      "short_name": "Tasks",
+      "description": "Review or add a focus task.",
+      "url": "/?action=tasks",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Start Flowtime",
+      "short_name": "Flowtime",
+      "description": "Focus without a countdown and earn a proportional break.",
+      "url": "/?action=flowtime",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

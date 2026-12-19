@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   User as UserIcon,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import {
   CHIME_OPTIONS,
@@ -20,9 +21,11 @@ import {
   ZEN_BACKDROPS,
   type ChimeTone,
   type DeskSettings,
+  type DeskTheme,
 } from '../types/desk';
 import type { PublicUser } from '../server/types';
 import { requestNotificationPermission } from '../utils/browserEffects';
+import { resolveActiveTheme } from '../utils/journey';
 import { clampMinutes } from '../utils/timer';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -58,6 +61,7 @@ interface SettingsModalProps {
   onImportJson: (raw: string) => boolean;
   onResetDemoData: () => void;
   onClearAllData: () => void;
+  onOpenJourney?: () => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -88,6 +92,7 @@ export function SettingsModal({
   onImportJson,
   onResetDemoData,
   onClearAllData,
+  onOpenJourney,
   onClose,
   onNotify,
 }: SettingsModalProps) {
@@ -182,6 +187,7 @@ export function SettingsModal({
 
   const recentAction = lastAgentAction ?? mcpInfo?.lastAgentAction ?? null;
   const activeHint = user?.mcpTokenHint ?? mcpInfo?.mcpTokenHint ?? 'sd_mcp_••••';
+  const activeTheme: DeskTheme = resolveActiveTheme(settings);
 
   return (
     <div
@@ -396,6 +402,28 @@ export function SettingsModal({
                   onChange={(v) => onUpdateSettings({ autoStartFocus: v })}
                 />
               </div>
+
+              <div className="space-y-3 border-t border-[var(--border)] pt-5">
+                <ToggleRow
+                  label="Show all features (skip guided unlocks)"
+                  description="Keep every tool visible right away instead of unlocking level by level"
+                  checked={Boolean(settings.unlockAllFeatures)}
+                  onChange={(v) => onUpdateSettings({ unlockAllFeatures: v })}
+                />
+                {onOpenJourney && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenJourney();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent-focus)]" aria-hidden="true" />
+                    <span>Open Journey roadmap</span>
+                  </button>
+                )}
+              </div>
             </>
           )}
 
@@ -406,6 +434,12 @@ export function SettingsModal({
                 description="Play a calm synthesized tone when a pomodoro completes"
                 checked={settings.chimeEnabled}
                 onChange={(v) => onUpdateSettings({ chimeEnabled: v })}
+              />
+              <ToggleRow
+                label="Level-up celebration chord"
+                description="Play a warm gentle chord when you unlock a new Quiet Journey level"
+                checked={settings.celebrationSoundEnabled !== false}
+                onChange={(v) => onUpdateSettings({ celebrationSoundEnabled: v })}
               />
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -496,45 +530,58 @@ export function SettingsModal({
                 <div className="mb-2.5 text-xs font-semibold text-[var(--text-primary)]">
                   Color theme
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ darkMode: false })}
-                    className={`flex items-center gap-3 rounded-2xl border p-4 cursor-pointer transition-colors ${
-                      !settings.darkMode
-                        ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)]'
-                        : 'border-[var(--border)] hover:bg-[var(--surface-subtle)]'
-                    }`}
-                  >
-                    <Sun className="h-4 w-4 text-[var(--accent-focus)]" />
-                    <div className="text-left">
-                      <div className="text-sm font-medium text-[var(--text-primary)]">
-                        Light Mist
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)]">
-                        Soft daylight paper
-                      </div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ darkMode: true })}
-                    className={`flex items-center gap-3 rounded-2xl border p-4 cursor-pointer transition-colors ${
-                      settings.darkMode
-                        ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)]'
-                        : 'border-[var(--border)] hover:bg-[var(--surface-subtle)]'
-                    }`}
-                  >
-                    <Moon className="h-4 w-4 text-[var(--accent-focus)]" />
-                    <div className="text-left">
-                      <div className="text-sm font-medium text-[var(--text-primary)]">
-                        Evening Pine
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)]">
-                        Low-glare twilight
-                      </div>
-                    </div>
-                  </button>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        id: 'light' as DeskTheme,
+                        label: 'Light Mist',
+                        hint: 'Soft daylight sage',
+                        Icon: Sun,
+                      },
+                      {
+                        id: 'paper' as DeskTheme,
+                        label: 'Warm Paper',
+                        hint: 'Quiet cream notebook',
+                        Icon: BookOpen,
+                      },
+                      {
+                        id: 'dark' as DeskTheme,
+                        label: 'Evening Pine',
+                        hint: 'Low-glare twilight',
+                        Icon: Moon,
+                      },
+                    ]
+                  ).map(({ id, label, hint, Icon }) => {
+                    const selected = activeTheme === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            theme: id,
+                            darkMode: id === 'dark',
+                          })
+                        }
+                        className={`flex items-center gap-3 rounded-2xl border p-3.5 cursor-pointer transition-colors ${
+                          selected
+                            ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)]'
+                            : 'border-[var(--border)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0 text-[var(--accent-focus)]" />
+                        <div className="text-left min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            {label}
+                          </div>
+                          <div className="text-xs text-[var(--text-secondary)] truncate">
+                            {hint}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

@@ -8,7 +8,13 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { ZEN_BACKDROPS, type BackdropId, type Task, type TimerMode } from '../types/desk';
-import { calculateProgress, formatTime, getModeLabel } from '../utils/timer';
+import {
+  calculateProgress,
+  formatTime,
+  getModeLabel,
+  getPrimaryActionLabel,
+  isBreakMode,
+} from '../utils/timer';
 
 interface ZenOverlayProps {
   mode: TimerMode;
@@ -152,13 +158,21 @@ export function ZenOverlay({
               cy={size / 2}
               r={radius}
               fill="none"
-              stroke={hasPhoto ? '#ffffff' : 'var(--accent-focus)'}
+              stroke={
+                hasPhoto
+                  ? '#ffffff'
+                  : mode === 'shortBreak'
+                    ? 'var(--accent-short)'
+                    : mode === 'longBreak'
+                      ? 'var(--accent-long)'
+                      : 'var(--accent-focus)'
+              }
               strokeWidth={stroke}
               strokeLinecap="round"
               strokeDasharray={circumference}
               strokeDashoffset={dashOffset}
               transform={`rotate(-90 ${size / 2} ${size / 2})`}
-              style={{ transition: 'stroke-dashoffset 600ms linear' }}
+              style={{ transition: 'stroke-dashoffset 600ms linear, stroke 250ms ease' }}
             />
           </svg>
 
@@ -174,10 +188,22 @@ export function ZenOverlay({
           <button
             type="button"
             onClick={onToggleRun}
+            style={
+              hasPhoto
+                ? undefined
+                : {
+                    backgroundColor:
+                      mode === 'shortBreak'
+                        ? 'var(--accent-short)'
+                        : mode === 'longBreak'
+                          ? 'var(--accent-long)'
+                          : 'var(--accent-focus)',
+                  }
+            }
             className={`inline-flex h-12 min-w-[148px] items-center justify-center gap-2 rounded-2xl px-7 text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer ${
               hasPhoto
                 ? 'bg-white text-[#14201c] hover:bg-white/90'
-                : 'bg-[var(--accent-focus)] text-white hover:bg-[var(--accent-focus-hover)] dark:text-[#0f1714]'
+                : 'text-white hover:opacity-92 dark:text-[#0f1714]'
             }`}
           >
             {isRunning ? (
@@ -188,7 +214,15 @@ export function ZenOverlay({
             ) : (
               <>
                 <Play className="h-4 w-4 fill-current" />
-                <span>Start</span>
+                <span>
+                  {getPrimaryActionLabel(
+                    mode,
+                    isRunning,
+                    remainingSeconds,
+                    totalSeconds,
+                    mode === 'flowtime' ? remainingSeconds : 0,
+                  )}
+                </span>
               </>
             )}
           </button>
@@ -206,7 +240,7 @@ export function ZenOverlay({
             <SkipForward className="h-4 w-4" />
           </button>
 
-          {mode !== 'focus' && (
+          {isBreakMode(mode) && (
             <button
               type="button"
               onClick={onOpenBreathing}

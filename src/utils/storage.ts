@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, type DeskData, type TimerMode } from '../types/desk';
-import { createSeedData } from './seedData';
+import { createEmptyDeskData } from './seedData';
 import { calculateRemainingFromEnd } from './timer';
 
 const STORAGE_KEY = 'stilldesk_state_v1';
@@ -12,17 +12,18 @@ export interface PersistedTimerRuntime {
   isRunning: boolean;
   cycleCount: number;
   endTimestampMs: number | null;
+  flowStartTimestampMs?: number | null;
 }
 
 export function loadDeskData(): DeskData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return createSeedData();
+      return createEmptyDeskData();
     }
     const parsed = JSON.parse(raw) as Partial<DeskData>;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tasks)) {
-      return createSeedData();
+      return createEmptyDeskData();
     }
     return {
       version: 1,
@@ -40,9 +41,14 @@ export function loadDeskData(): DeskData {
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       scratchpad: Array.isArray(parsed.scratchpad) ? parsed.scratchpad : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      unlockBadges:
+        parsed.unlockBadges && typeof parsed.unlockBadges === 'object'
+          ? parsed.unlockBadges
+          : {},
     };
   } catch {
-    return createSeedData();
+    return createEmptyDeskData();
   }
 }
 
@@ -70,7 +76,11 @@ export function loadTimerRuntime(fallbackSeconds: number): PersistedTimerRuntime
     if (!parsed || typeof parsed !== 'object') return fallback;
 
     const mode: TimerMode =
-      parsed.mode === 'shortBreak' || parsed.mode === 'longBreak' ? parsed.mode : 'focus';
+      parsed.mode === 'shortBreak' ||
+      parsed.mode === 'longBreak' ||
+      parsed.mode === 'flowtime'
+        ? parsed.mode
+        : 'focus';
     const totalSeconds =
       typeof parsed.totalSeconds === 'number' && Number.isFinite(parsed.totalSeconds)
         ? Math.max(60, Math.min(120 * 60, Math.round(parsed.totalSeconds)))
@@ -83,12 +93,22 @@ export function loadTimerRuntime(fallbackSeconds: number): PersistedTimerRuntime
       typeof parsed.endTimestampMs === 'number' && Number.isFinite(parsed.endTimestampMs)
         ? parsed.endTimestampMs
         : null;
-    const isRunning = Boolean(parsed.isRunning) && endTimestampMs !== null;
-    const remainingSeconds = isRunning
-      ? calculateRemainingFromEnd(endTimestampMs!, Date.now())
-      : typeof parsed.remainingSeconds === 'number' && Number.isFinite(parsed.remainingSeconds)
-        ? Math.max(0, Math.min(120 * 60, Math.round(parsed.remainingSeconds)))
-        : totalSeconds;
+    const flowStartTimestampMs =
+      typeof parsed.flowStartTimestampMs === 'number' && Number.isFinite(parsed.flowStartTimestampMs)
+        ? parsed.flowStartTimestampMs
+        : null;
+    const isRunning =
+      mode === 'flowtime'
+        ? Boolean(parsed.isRunning) && flowStartTimestampMs !== null
+        : Boolean(parsed.isRunning) && endTimestampMs !== null;
+    const remainingSeconds =
+      mode === 'flowtime'
+        ? Math.max(0, Math.round(Number(parsed.remainingSeconds) || 0))
+        : isRunning
+          ? calculateRemainingFromEnd(endTimestampMs!, Date.now())
+          : typeof parsed.remainingSeconds === 'number' && Number.isFinite(parsed.remainingSeconds)
+            ? Math.max(0, Math.min(120 * 60, Math.round(parsed.remainingSeconds)))
+            : totalSeconds;
 
     return {
       mode,
@@ -96,7 +116,8 @@ export function loadTimerRuntime(fallbackSeconds: number): PersistedTimerRuntime
       remainingSeconds,
       isRunning,
       cycleCount,
-      endTimestampMs: isRunning ? endTimestampMs : null,
+      endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampMs : null,
+      flowStartTimestampMs: mode === 'flowtime' && isRunning ? flowStartTimestampMs : null,
     };
   } catch {
     return fallback;
@@ -106,6 +127,15 @@ export function loadTimerRuntime(fallbackSeconds: number): PersistedTimerRuntime
 export function saveTimerRuntime(timer: PersistedTimerRuntime): void {
   try {
     window.localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(timer));
+  } catch {
+    // Ignore storage failures gracefully
+  }
+}
+
+export function clearStoredDeskData(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(TIMER_STORAGE_KEY);
   } catch {
     // Ignore storage failures gracefully
   }

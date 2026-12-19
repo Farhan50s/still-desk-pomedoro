@@ -20,7 +20,9 @@ import {
   formatTime,
   getModeDurationSeconds,
   getNextModeAfterCompletion,
+  resolveModeTransition,
 } from '../utils/timer.ts';
+import { pruneExpiredUnlockBadges } from '../utils/journey.ts';
 import {
   computeCategoryBreakdown,
   computeDailySeries,
@@ -42,8 +44,8 @@ export const MCP_SERVER_INFO = {
   version: '1.0.0',
 };
 
-const VALID_MODES = new Set<TimerMode>(['focus', 'shortBreak', 'longBreak']);
-const VALID_VIEWS = new Set<AppView>(['focus', 'tasks', 'insights', 'notes']);
+const VALID_MODES = new Set<TimerMode>(['focus', 'shortBreak', 'longBreak', 'flowtime']);
+const VALID_VIEWS = new Set<AppView>(['focus', 'tasks', 'tags', 'insights', 'notes']);
 const VALID_CATEGORIES = new Set<TaskCategory>(TASK_CATEGORIES);
 const VALID_CHIMES = new Set<ChimeTone>(CHIME_OPTIONS.map((c) => c.id));
 const VALID_BACKDROPS = new Set<BackdropId>(ZEN_BACKDROPS.map((b) => b.id));
@@ -152,6 +154,10 @@ export function sanitizeDeskSyncPayload(
     autoStartBreaks: Boolean(nextSettings.autoStartBreaks),
     autoStartFocus: Boolean(nextSettings.autoStartFocus),
     chimeEnabled: Boolean(nextSettings.chimeEnabled),
+    celebrationSoundEnabled:
+      nextSettings.celebrationSoundEnabled === undefined
+        ? current.desk.settings.celebrationSoundEnabled ?? true
+        : Boolean(nextSettings.celebrationSoundEnabled),
     chimeTone: VALID_CHIMES.has(nextSettings.chimeTone as ChimeTone)
       ? (nextSettings.chimeTone as ChimeTone)
       : current.desk.settings.chimeTone,
@@ -162,7 +168,21 @@ export function sanitizeDeskSyncPayload(
     ambientVolumes,
     notificationsEnabled: Boolean(nextSettings.notificationsEnabled),
     wakeLockEnabled: Boolean(nextSettings.wakeLockEnabled),
-    darkMode: Boolean(nextSettings.darkMode),
+    darkMode:
+      nextSettings.theme === 'dark'
+        ? true
+        : nextSettings.theme === 'light' || nextSettings.theme === 'paper'
+          ? false
+          : Boolean(nextSettings.darkMode),
+    theme:
+      nextSettings.theme === 'paper' ||
+      nextSettings.theme === 'dark' ||
+      nextSettings.theme === 'light'
+        ? nextSettings.theme
+        : Boolean(nextSettings.darkMode)
+          ? 'dark'
+          : 'light',
+    unlockAllFeatures: Boolean(nextSettings.unlockAllFeatures),
     zenBackdrop: VALID_BACKDROPS.has(nextSettings.zenBackdrop as BackdropId)
       ? (nextSettings.zenBackdrop as BackdropId)
       : current.desk.settings.zenBackdrop,
@@ -210,6 +230,13 @@ export function sanitizeDeskSyncPayload(
       scratchpad: Array.isArray(rawDesk.scratchpad)
         ? (rawDesk.scratchpad as DeskData['scratchpad']).slice(0, 200)
         : current.desk.scratchpad,
+      tags: Array.isArray(rawDesk.tags)
+        ? (rawDesk.tags as NonNullable<DeskData['tags']>).slice(0, 100)
+        : current.desk.tags ?? [],
+      unlockBadges:
+        rawDesk.unlockBadges && typeof rawDesk.unlockBadges === 'object'
+          ? pruneExpiredUnlockBadges(rawDesk.unlockBadges as Record<string, string>)
+          : pruneExpiredUnlockBadges(current.desk.unlockBadges),
     },
   };
 }
@@ -409,6 +436,7 @@ export const MCP_TOOLS = [
         autoStartBreaks: { type: 'boolean' },
         autoStartFocus: { type: 'boolean' },
         chimeEnabled: { type: 'boolean' },
+        celebrationSoundEnabled: { type: 'boolean' },
         chimeTone: { type: 'string', enum: CHIME_OPTIONS.map((c) => c.id) },
         chimeVolume: { type: 'number', minimum: 0, maximum: 1 },
         halfwayCue: { type: 'boolean' },
@@ -648,27 +676,40 @@ export function executeMcpTool(
     if (action === 'set_mode') {
       const mode = args.mode as TimerMode;
       if (!VALID_MODES.has(mode)) {
-        return { snapshot, mutated: false, result: errResult('Invalid mode. Use focus, shortBreak, or longBreak.') };
+        return { snapshot, mutated: false, result: errResult('Invalid mode. Use focus, shortBreak, longBreak, or flowtime.') };
       }
-      const secs = getModeDurationSeconds(mode, snapshot.desk.settings);
+      const transition = resolveModeTransition({
+        currentMode: live.mode,
+        targetMode: mode,
+        isRunning: live.isRunning,
+        settings: snapshot.desk.settings,
+        nowMs,
+      });
       const next = stamp(
         {
           ...snapshot,
           timer: {
             ...live,
-            mode,
-            totalSeconds: secs,
-            remainingSeconds: secs,
-            isRunning: false,
-            endTimestampMs: null,
+            mode: transition.mode,
+            totalSeconds: transition.totalSeconds,
+            remainingSeconds: transition.remainingSeconds,
+            isRunning: transition.isRunning,
+            endTimestampMs: transition.endTimestampMs,
           },
         },
-        `Switched mode to ${mode}`,
+        transition.isRunning
+          ? `Switched to ${mode} (${formatTime(transition.totalSeconds)}, running)`
+          : `Switched mode to ${mode}`,
       );
       return {
         snapshot: next,
         mutated: true,
-        result: okResult(`Switched to ${mode} (${formatTime(secs)}).`, { timer: next.timer }),
+        result: okResult(
+          transition.isRunning
+            ? `Switched to ${mode} (${formatTime(transition.totalSeconds)}) and kept counting down.`
+            : `Switched to ${mode} (${formatTime(transition.totalSeconds)}).`,
+          { timer: next.timer },
+        ),
       };
     }
 
@@ -1114,6 +1155,8 @@ export function executeMcpTool(
       autoStartBreaks: asBoolean(args.autoStartBreaks) ?? cur.autoStartBreaks,
       autoStartFocus: asBoolean(args.autoStartFocus) ?? cur.autoStartFocus,
       chimeEnabled: asBoolean(args.chimeEnabled) ?? cur.chimeEnabled,
+      celebrationSoundEnabled:
+        asBoolean(args.celebrationSoundEnabled) ?? cur.celebrationSoundEnabled ?? true,
       chimeTone: VALID_CHIMES.has(args.chimeTone as ChimeTone) ? (args.chimeTone as ChimeTone) : cur.chimeTone,
       chimeVolume: asNumber(args.chimeVolume, 0, 1) ?? cur.chimeVolume,
       halfwayCue: asBoolean(args.halfwayCue) ?? cur.halfwayCue,

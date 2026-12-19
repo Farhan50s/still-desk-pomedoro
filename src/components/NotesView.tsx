@@ -1,11 +1,23 @@
-import { useMemo, useState } from 'react';
-import { Plus, Pin, Trash2, Search } from 'lucide-react';
-import { TASK_CATEGORIES, type StudyNote, type TaskCategory } from '../types/desk';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Pin, Trash2, Search, Play, Unlink } from 'lucide-react';
+import {
+  TAG_COLORS,
+  TASK_CATEGORIES,
+  type DeskTag,
+  type StudyNote,
+  type Task,
+  type TaskCategory,
+} from '../types/desk';
 import { countWords } from '../utils/stats';
 
 interface NotesViewProps {
   notes: StudyNote[];
+  tasks?: Task[];
+  tags?: DeskTag[];
+  tagsUnlocked?: boolean;
+  initialSelectedNoteId?: string | null;
   isSynced?: boolean;
+  onFocusTask?: (taskId: string) => void;
   onCreateNote: (template?: { title: string; content: string; category: TaskCategory | 'Journal' }) => string;
   onUpdateNote: (id: string, partial: Partial<StudyNote>) => void;
   onDeleteNote: (id: string) => void;
@@ -35,13 +47,26 @@ const TEMPLATES: Array<{
 
 export function NotesView({
   notes,
+  tasks = [],
+  tags = [],
+  tagsUnlocked = false,
+  initialSelectedNoteId = null,
   isSynced = false,
+  onFocusTask,
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
 }: NotesViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(notes[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialSelectedNoteId ?? notes[0]?.id ?? null,
+  );
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (initialSelectedNoteId) {
+      setSelectedId(initialSelectedNoteId);
+    }
+  }, [initialSelectedNoteId]);
 
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -60,6 +85,19 @@ export function NotesView({
 
   const activeNote =
     notes.find((n) => n.id === selectedId) ?? filteredNotes[0] ?? null;
+
+  const linkedTask = useMemo(() => {
+    if (!activeNote?.linkedTaskId) return null;
+    return tasks.find((t) => t.id === activeNote.linkedTaskId) ?? null;
+  }, [activeNote, tasks]);
+
+  const toggleNoteTag = (note: StudyNote, tagId: string) => {
+    const current = note.tagIds ?? [];
+    const next = current.includes(tagId)
+      ? current.filter((id) => id !== tagId)
+      : [...current, tagId];
+    onUpdateNote(note.id, { tagIds: next });
+  };
 
   const wordCount = activeNote ? countWords(activeNote.content) : 0;
   const readMinutes = Math.max(1, Math.ceil(wordCount / 200));
@@ -246,6 +284,62 @@ export function NotesView({
                   </button>
                 </div>
               </div>
+
+              {/* Linked task back-link chip + optional Tag selector */}
+              {(linkedTask || (tagsUnlocked && tags.length > 0)) && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {linkedTask && (
+                    <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--accent-focus)]/35 bg-[var(--accent-focus-soft)]/60 pl-2.5 pr-1 py-1 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => onFocusTask?.(linkedTask.id)}
+                        className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] hover:text-[var(--accent-focus)] cursor-pointer max-w-[220px]"
+                      >
+                        <Play className="h-3 w-3 shrink-0 fill-current text-[var(--accent-focus)]" aria-hidden="true" />
+                        <span className="truncate">{linkedTask.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateNote(activeNote.id, { linkedTaskId: null })
+                        }
+                        aria-label="Unlink task from note"
+                        title="Unlink task"
+                        className="flex h-6 w-6 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <Unlink className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {tagsUnlocked &&
+                    tags.map((tag) => {
+                      const active = (activeNote.tagIds ?? []).includes(tag.id);
+                      const tone =
+                        TAG_COLORS.find((c) => c.id === tag.color) ?? TAG_COLORS[0];
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleNoteTag(activeNote, tag.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)] text-[var(--text-primary)]'
+                              : 'border-[var(--border)] bg-[var(--surface-subtle)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: tone.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span>{tag.name}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
 
               <label htmlFor="note-title-input" className="sr-only">
                 Note title

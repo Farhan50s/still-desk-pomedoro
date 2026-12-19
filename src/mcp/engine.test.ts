@@ -61,6 +61,18 @@ test('control_timer starts, pauses, switches mode, and rejects invalid mode', ()
   const badMode = executeMcpTool(paused.snapshot, 'control_timer', { action: 'set_mode', mode: 'turbo' }, now);
   assert.equal(badMode.result.isError, true);
   assert.equal(badMode.mutated, false);
+
+  // Switching manually from a running Focus timer into Short Break keeps counting down seamlessly
+  const switchedRunning = executeMcpTool(
+    started.snapshot,
+    'control_timer',
+    { action: 'set_mode', mode: 'shortBreak' },
+    now + 10_000,
+  );
+  assert.equal(switchedRunning.snapshot.timer.mode, 'shortBreak');
+  assert.equal(switchedRunning.snapshot.timer.isRunning, true);
+  assert.equal(switchedRunning.snapshot.timer.remainingSeconds, 300);
+  assert.equal(switchedRunning.snapshot.timer.endTimestampMs, now + 10_000 + 300_000);
 });
 
 test('add_task, update_task, set_active_task, log_pomodoro, and delete_task work end-to-end', () => {
@@ -148,16 +160,28 @@ test('sanitizeDeskSyncPayload rejects malformed bodies and clamps valid settings
   const snap = createInitialSnapshot();
   assert.equal(sanitizeDeskSyncPayload(null, snap), null);
   assert.equal(sanitizeDeskSyncPayload({ desk: {} }, snap), null);
+  const freshBadge = new Date().toISOString();
   const valid = sanitizeDeskSyncPayload(
     {
       activeView: 'notes',
       desk: {
         ...snap.desk,
-        settings: { ...snap.desk.settings, focusMinutes: 0 },
+        settings: {
+          ...snap.desk.settings,
+          focusMinutes: 0,
+          celebrationSoundEnabled: false,
+        },
+        unlockBadges: {
+          tasks: freshBadge,
+          expired: '2020-01-01T00:00:00.000Z',
+        },
       },
     },
     snap,
   );
   assert.equal(valid?.activeView, 'notes');
   assert.equal(valid?.desk.settings.focusMinutes, 1);
+  assert.equal(valid?.desk.settings.celebrationSoundEnabled, false);
+  assert.equal(valid?.desk.unlockBadges?.tasks, freshBadge);
+  assert.equal(valid?.desk.unlockBadges?.expired, undefined);
 });

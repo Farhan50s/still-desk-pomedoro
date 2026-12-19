@@ -12,12 +12,25 @@ import {
   ArrowDown,
   X,
   SlidersHorizontal,
+  BookOpen,
 } from 'lucide-react';
-import { TASK_CATEGORIES, type Task, type TaskCategory } from '../types/desk';
+import {
+  TAG_COLORS,
+  TASK_CATEGORIES,
+  type DeskTag,
+  type StudyNote,
+  type Task,
+  type TaskCategory,
+} from '../types/desk';
 
 interface TasksViewProps {
   tasks: Task[];
   activeTaskId: string | null;
+  tags?: DeskTag[];
+  notes?: StudyNote[];
+  tagsUnlocked?: boolean;
+  notesUnlocked?: boolean;
+  onOpenOrCreateLinkedNote?: (task: Task) => void;
   onAddTask: (
     title: string,
     estimated: number,
@@ -40,6 +53,11 @@ interface TasksViewProps {
 export function TasksView({
   tasks,
   activeTaskId,
+  tags = [],
+  notes = [],
+  tagsUnlocked = false,
+  notesUnlocked = false,
+  onOpenOrCreateLinkedNote,
   onAddTask,
   onUpdateTask,
   onDeleteTask,
@@ -82,6 +100,19 @@ export function TasksView({
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
     [tasks, selectedTaskId],
   );
+
+  const linkedNote = useMemo(() => {
+    if (!selectedTask) return null;
+    return notes.find((n) => n.linkedTaskId === selectedTask.id) ?? null;
+  }, [notes, selectedTask]);
+
+  const toggleTaskTag = (task: Task, tagId: string) => {
+    const current = task.tagIds ?? [];
+    const next = current.includes(tagId)
+      ? current.filter((id) => id !== tagId)
+      : [...current, tagId];
+    onUpdateTask(task.id, { tagIds: next });
+  };
 
   const hasActiveFilter = categoryFilter !== 'All' || search.trim().length > 0;
   const showFilterToolbar = showFilters || hasActiveFilter || tasks.length >= 5;
@@ -581,6 +612,65 @@ export function TasksView({
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
               </div>
+
+              {/* Tags (shown only when Tags is unlocked and user has tags) */}
+              {tagsUnlocked && tags.length > 0 && (
+                <div>
+                  <div className="mb-2 text-xs font-medium text-[var(--text-secondary)]">
+                    Tags
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {tags.map((tag) => {
+                      const active = (selectedTask.tagIds ?? []).includes(tag.id);
+                      const tone = TAG_COLORS.find((c) => c.id === tag.color) ?? TAG_COLORS[0];
+                      return (
+                        <button
+                          key={tag.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleTaskTag(selectedTask, tag.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)] text-[var(--text-primary)]'
+                              : 'border-[var(--border)] bg-[var(--surface-subtle)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: tone.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span>{tag.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Linked Study Note (shown only when Notes is unlocked) */}
+              {notesUnlocked && onOpenOrCreateLinkedNote && (
+                <div>
+                  <div className="mb-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                    Linked note
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenOrCreateLinkedNote(selectedTask);
+                      setSelectedTaskId(null);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-focus)] hover:bg-[var(--accent-focus-soft)]/50 transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-focus)]" aria-hidden="true" />
+                    <span className="truncate">
+                      {linkedNote
+                        ? `Open linked note: ${linkedNote.title || 'Untitled note'}`
+                        : 'Create linked note'}
+                    </span>
+                  </button>
+                </div>
+              )}
 
               {/* Notes */}
               <div>

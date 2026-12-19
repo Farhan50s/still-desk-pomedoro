@@ -35,9 +35,17 @@ export interface AuthDatabase {
   userSnapshots: Record<string, ServerDeskSnapshot>;
 }
 
+export type RepositoryBackend = 'postgres' | 'json';
+
+export interface RepositoryHealth {
+  ok: boolean;
+  backend: RepositoryBackend;
+  latencyMs: number;
+  error?: string;
+}
+
 /**
- * Clean repository abstraction so persistence can be swapped from JSON file
- * storage to PostgreSQL / Supabase without changing Express or MCP routes.
+ * Synchronous local JSON repository contract (used directly by local fallback and unit tests).
  */
 export interface DeskRepository {
   readonly filePath: string;
@@ -64,4 +72,38 @@ export interface DeskRepository {
 
   getOwnerSnapshot(): ServerDeskSnapshot;
   saveOwnerSnapshot(snapshot: ServerDeskSnapshot): void;
+}
+
+/**
+ * Unified async repository adapter shared by PostgreSQL and the local JSON fallback.
+ */
+export interface AsyncDeskRepository {
+  readonly backend: RepositoryBackend;
+  init(): Promise<void>;
+  ping(): Promise<RepositoryHealth>;
+  close(): Promise<void>;
+
+  createUser(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    mcpTokenHash: string;
+    mcpTokenHint: string;
+    initialSnapshot?: ServerDeskSnapshot;
+  }): Promise<UserRecord>;
+  findUserByEmail(email: string): Promise<UserRecord | null>;
+  findUserById(id: string): Promise<UserRecord | null>;
+  findUserByMcpTokenHash(tokenHash: string): Promise<UserRecord | null>;
+  setUserMcpToken(userId: string, tokenHash: string, tokenHint: string): Promise<UserRecord | null>;
+
+  createSession(userId: string, tokenHash: string, ttlMs: number): Promise<SessionRecord>;
+  findSessionByTokenHash(tokenHash: string, nowMs?: number): Promise<SessionRecord | null>;
+  deleteSessionByTokenHash(tokenHash: string): Promise<void>;
+  purgeExpiredSessions(nowMs?: number): Promise<void>;
+
+  getUserSnapshot(userId: string): Promise<ServerDeskSnapshot>;
+  saveUserSnapshot(userId: string, snapshot: ServerDeskSnapshot): Promise<void>;
+
+  getOwnerSnapshot(): Promise<ServerDeskSnapshot>;
+  saveOwnerSnapshot(snapshot: ServerDeskSnapshot): Promise<void>;
 }

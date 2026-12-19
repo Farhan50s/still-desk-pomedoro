@@ -20,7 +20,7 @@ export function shiftDateKey(dateKey: string, daysDelta: number): string {
 }
 
 export function getFocusSessions(sessions: FocusSession[]): FocusSession[] {
-  return sessions.filter((s) => s.mode === 'focus');
+  return sessions.filter((s) => s.mode === 'focus' || s.mode === 'flowtime');
 }
 
 export function computeMinutesByDate(
@@ -265,6 +265,7 @@ export function parseImportedDeskJson(raw: string): DeskData | null {
       sessions: parsed.sessions,
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       scratchpad: Array.isArray(parsed.scratchpad) ? parsed.scratchpad : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
     };
   } catch {
     return null;

@@ -6,18 +6,39 @@ import {
   type ChimeTone,
   type DeskData,
   type DeskSettings,
+  type DeskTag,
+  type DeskTheme,
   type FocusSession,
   type StudyNote,
+  type TagColorId,
   type Task,
   type TaskCategory,
   type TimerMode,
 } from './types/desk';
 import {
+  calculateElapsedFromStart,
+  calculateFlowtimeBreakMinutes,
   calculateProgress,
   calculateRemainingFromEnd,
   getModeDurationSeconds,
   getNextModeAfterCompletion,
+  resolveModeTransition,
 } from './utils/timer';
+import {
+  computeJourneyProgress,
+  getActiveNewFeaturesSet,
+  isFeatureUnlocked,
+  pruneExpiredUnlockBadges,
+  recordLevelUnlockBadges,
+  resolveActiveTheme,
+  type JourneyLevelDef,
+  type UnlockFeatureId,
+} from './utils/journey';
+import {
+  isDocumentPipSupported,
+  openFloatingMiniTimer,
+  type MiniTimerState,
+} from './utils/miniTimer';
 import {
   buildSessionsCsv,
   computeStreaks,
@@ -26,11 +47,13 @@ import {
   parseImportedDeskJson,
 } from './utils/stats';
 import {
+  clearStoredDeskData,
   loadDeskData,
   loadTimerRuntime,
   saveDeskData,
   saveTimerRuntime,
 } from './utils/storage';
+import { clearPrivateClientCaches } from './utils/clientCache';
 import { createEmptyDeskData, createSeedData } from './utils/seedData';
 import { calmAudio } from './utils/audio';
 import {
@@ -47,10 +70,12 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { SoundscapeDrawer } from './components/SoundscapeDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TimerRing } from './components/TimerRing';
+import { JourneyModal } from './components/JourneyModal';
 import { AmbientMixer } from './components/AmbientMixer';
 import { InlineTaskList } from './components/InlineTaskList';
 import { QuickScratchpad } from './components/QuickScratchpad';
 import { TasksView } from './components/TasksView';
+import { TagsView } from './components/TagsView';
 import { InsightsView } from './components/InsightsView';
 import { NotesView } from './components/NotesView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -59,24 +84,6 @@ import { BreathingPacer } from './components/BreathingPacer';
 import { ZenOverlay } from './components/ZenOverlay';
 import type { AgentActionEvent, ServerDeskSnapshot } from './mcp/types';
 import type { PublicUser } from './server/types';
-
-const WELCOME_DISMISSED_KEY = 'stilldesk_welcome_dismissed_v1';
-
-function loadWelcomeDismissed(): boolean {
-  try {
-    return window.localStorage.getItem(WELCOME_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function saveWelcomeDismissed(): void {
-  try {
-    window.localStorage.setItem(WELCOME_DISMISSED_KEY, '1');
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -108,6 +115,13 @@ export default function App() {
   const [remainingSeconds, setRemainingSeconds] = useState(
     () => initialTimerRef.current!.remainingSeconds,
   );
+  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
+    initialTimerRef.current!.mode === 'flowtime'
+      ? initialTimerRef.current!.isRunning && initialTimerRef.current!.flowStartTimestampMs
+        ? calculateElapsedFromStart(initialTimerRef.current!.flowStartTimestampMs, Date.now())
+        : initialTimerRef.current!.remainingSeconds
+      : 0,
+  );
   const [isRunning, setIsRunning] = useState(() => initialTimerRef.current!.isRunning);
   const [cycleCount, setCycleCount] = useState(() => initialTimerRef.current!.cycleCount);
 
@@ -117,6 +131,12 @@ export default function App() {
   const [breathingOpen, setBreathingOpen] = useState(false);
   const [zenOpen, setZenOpen] = useState(false);
   const [soundDrawerOpen, setSoundDrawerOpen] = useState(false);
+  const [journeyModal, setJourneyModal] = useState<{
+    mode: 'roadmap' | 'celebration';
+    level?: JourneyLevelDef | null;
+  } | null>(null);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [miniTimerOpen, setMiniTimerOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; isAgent?: boolean } | null>(null);
   const [pendingReflectionSessionId, setPendingReflectionSessionId] = useState<string | null>(null);
   const [reflectionDraft, setReflectionDraft] = useState('');
@@ -126,9 +146,6 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [revealedMcpToken, setRevealedMcpToken] = useState<string | null>(null);
-  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() =>
-    loadWelcomeDismissed(),
-  );
 
   const [mcpRecentActive, setMcpRecentActive] = useState(false);
   const [lastAgentAction, setLastAgentAction] = useState<{
@@ -137,11 +154,23 @@ export default function App() {
     at: string;
   } | null>(null);
   const [pausedSyncToken, setPausedSyncToken] = useState(0);
+  const [badgeClockMs, setBadgeClockMs] = useState(() => Date.now());
+  const [journeyPulseKey, setJourneyPulseKey] = useState(0);
+  const [highlightedFeature, setHighlightedFeature] = useState<UnlockFeatureId | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
 
   const clientIdRef = useRef<string>(makeId('client'));
   const hydratedRef = useRef(false);
   const suppressSyncRef = useRef(false);
+  const timerIntervalRef = useRef<number | null>(null);
   const endTimestampRef = useRef<number | null>(initialTimerRef.current!.endTimestampMs);
+  const flowStartTimestampRef = useRef<number | null>(
+    initialTimerRef.current!.flowStartTimestampMs ?? null,
+  );
+  const miniTimerRef = useRef<{
+    update: (state: MiniTimerState) => void;
+    close: () => void;
+  } | null>(null);
   const halfwayFiredRef = useRef(false);
   const lastTickSecondRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
@@ -150,6 +179,16 @@ export default function App() {
   const mcpActiveTimeoutRef = useRef<number | null>(null);
   const remainingRef = useRef(remainingSeconds);
   remainingRef.current = remainingSeconds;
+  const elapsedRef = useRef(elapsedSeconds);
+  elapsedRef.current = elapsedSeconds;
+  const pendingLevelCheckRef = useRef<number | null>(null);
+
+  const clearActiveTimerInterval = useCallback(() => {
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+  }, []);
 
   const notify = useCallback((message: string, isAgent = false) => {
     setToast({ message, isAgent });
@@ -171,22 +210,25 @@ export default function App() {
     }, 60_000);
   }, []);
 
-  // Persist desk data locally whenever it changes (Guest Mode source of truth + offline cache)
+  // Persist desk data locally ONLY in Guest Mode (signed-in accounts live securely on the server)
   useEffect(() => {
+    if (user) return;
     saveDeskData(desk);
-  }, [desk]);
+  }, [desk, user]);
 
-  // Persist timer runtime locally so offline mobile reloads stay accurate
+  // Persist timer runtime locally ONLY in Guest Mode so offline mobile reloads stay accurate
   useEffect(() => {
+    if (user) return;
     saveTimerRuntime({
       mode,
       totalSeconds,
-      remainingSeconds,
+      remainingSeconds: mode === 'flowtime' ? elapsedSeconds : remainingSeconds,
       isRunning,
       cycleCount,
-      endTimestampMs: isRunning ? endTimestampRef.current : null,
+      endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
+      flowStartTimestampMs: mode === 'flowtime' && isRunning ? flowStartTimestampRef.current : null,
     });
-  }, [mode, totalSeconds, remainingSeconds, isRunning, cycleCount]);
+  }, [user, mode, totalSeconds, remainingSeconds, elapsedSeconds, isRunning, cycleCount]);
 
   // Check active session on mount (no login wall — Guest Mode works immediately if null)
   useEffect(() => {
@@ -205,27 +247,44 @@ export default function App() {
     };
   }, []);
 
-  const applyServerSnapshot = useCallback((snapshot: ServerDeskSnapshot) => {
-    suppressSyncRef.current = true;
-    setDesk(snapshot.desk);
-    setActiveView(snapshot.activeView);
-    setMode(snapshot.timer.mode);
-    setTotalSeconds(snapshot.timer.totalSeconds);
-    const liveRemaining =
-      snapshot.timer.isRunning && snapshot.timer.endTimestampMs !== null
-        ? calculateRemainingFromEnd(snapshot.timer.endTimestampMs, Date.now())
-        : snapshot.timer.remainingSeconds;
-    setRemainingSeconds(liveRemaining);
-    setCycleCount(snapshot.timer.cycleCount);
-    endTimestampRef.current = snapshot.timer.isRunning ? snapshot.timer.endTimestampMs : null;
-    setIsRunning(snapshot.timer.isRunning);
-    if (snapshot.lastAgentAction) {
-      setLastAgentAction(snapshot.lastAgentAction);
-    }
-    window.setTimeout(() => {
-      suppressSyncRef.current = false;
-    }, 350);
-  }, []);
+  const applyServerSnapshot = useCallback(
+    (snapshot: ServerDeskSnapshot) => {
+      suppressSyncRef.current = true;
+      clearActiveTimerInterval();
+      halfwayFiredRef.current = false;
+      lastTickSecondRef.current = null;
+      flowStartTimestampRef.current = null;
+      setDesk(snapshot.desk);
+      setActiveView(snapshot.activeView);
+      setMode(snapshot.timer.mode);
+      setTotalSeconds(snapshot.timer.totalSeconds);
+      const isFlow = snapshot.timer.mode === 'flowtime';
+      if (isFlow) {
+        setElapsedSeconds(snapshot.timer.remainingSeconds);
+        setRemainingSeconds(0);
+        endTimestampRef.current = null;
+      } else {
+        const liveRemaining =
+          snapshot.timer.isRunning && snapshot.timer.endTimestampMs !== null
+            ? calculateRemainingFromEnd(snapshot.timer.endTimestampMs, Date.now())
+            : snapshot.timer.remainingSeconds;
+        setRemainingSeconds(liveRemaining);
+        setElapsedSeconds(0);
+        endTimestampRef.current = snapshot.timer.isRunning
+          ? snapshot.timer.endTimestampMs
+          : null;
+      }
+      setCycleCount(snapshot.timer.cycleCount);
+      setIsRunning(snapshot.timer.isRunning);
+      if (snapshot.lastAgentAction) {
+        setLastAgentAction(snapshot.lastAgentAction);
+      }
+      window.setTimeout(() => {
+        suppressSyncRef.current = false;
+      }, 350);
+    },
+    [clearActiveTimerInterval],
+  );
 
   // Subscribe to isolated per-user SSE updates ONLY when signed in (avoids 401 noise in Guest Mode)
   useEffect(() => {
@@ -328,10 +387,10 @@ export default function App() {
           timer: {
             mode,
             totalSeconds,
-            remainingSeconds: remainingRef.current,
+            remainingSeconds: mode === 'flowtime' ? elapsedRef.current : remainingRef.current,
             isRunning,
             cycleCount,
-            endTimestampMs: isRunning ? endTimestampRef.current : null,
+            endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
           },
           desk,
         }),
@@ -347,11 +406,13 @@ export default function App() {
     };
   }, [user, desk, activeView, mode, totalSeconds, isRunning, cycleCount, pausedSyncToken]);
 
-  // Sync Tailwind v4 dark mode class & mobile browser theme-color status bar
+  // Sync 3-theme classes (Light Mist / Warm Paper / Evening Pine) & browser theme-color status bar
+  const activeTheme: DeskTheme = resolveActiveTheme(desk.settings);
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', desk.settings.darkMode);
-    updateThemeColorMeta(desk.settings.darkMode);
-  }, [desk.settings.darkMode]);
+    document.documentElement.classList.toggle('dark', activeTheme === 'dark');
+    document.documentElement.classList.toggle('theme-paper', activeTheme === 'paper');
+    updateThemeColorMeta(activeTheme);
+  }, [activeTheme]);
 
   // Sync Web Audio ambient soundscapes
   useEffect(() => {
@@ -369,10 +430,14 @@ export default function App() {
 
   // Sync document title & dynamic favicon progress ring
   useEffect(() => {
-    const progress = calculateProgress(remainingSeconds, totalSeconds);
-    updateDocumentTitle(isRunning, remainingSeconds, mode);
+    const progress =
+      mode === 'flowtime'
+        ? Math.min(1, (elapsedSeconds % 3600) / 3600)
+        : calculateProgress(remainingSeconds, totalSeconds);
+    const displaySecs = mode === 'flowtime' ? elapsedSeconds : remainingSeconds;
+    updateDocumentTitle(isRunning, displaySecs, mode);
     updateDynamicFavicon(progress, mode, isRunning);
-  }, [isRunning, remainingSeconds, totalSeconds, mode]);
+  }, [isRunning, remainingSeconds, elapsedSeconds, totalSeconds, mode]);
 
   // Screen Wake Lock during running timer when enabled (re-acquired on visibilitychange)
   useEffect(() => {
@@ -425,6 +490,163 @@ export default function App() {
   const streaks = useMemo(() => computeStreaks(desk.sessions), [desk.sessions]);
   const todayStats = useMemo(() => computeTodayStats(desk.sessions), [desk.sessions]);
 
+  // Progressive unlocking journey
+  const journey = useMemo(
+    () => computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)),
+    [desk.sessions, desk.settings.unlockAllFeatures],
+  );
+  const rawLevelProgress = useMemo(
+    () => computeJourneyProgress(desk.sessions, false),
+    [desk.sessions],
+  );
+
+  const tasksUnlocked = isFeatureUnlocked(journey, 'tasks');
+  const soundscapeUnlocked = isFeatureUnlocked(journey, 'soundscape');
+  const zenUnlocked = isFeatureUnlocked(journey, 'zen');
+  const scratchpadUnlocked = isFeatureUnlocked(journey, 'scratchpad');
+  const miniTimerUnlocked = isFeatureUnlocked(journey, 'miniTimer');
+  const flowtimeUnlocked = isFeatureUnlocked(journey, 'flowtime');
+  const tagsUnlocked = isFeatureUnlocked(journey, 'tags');
+  const notesUnlocked = isFeatureUnlocked(journey, 'notes');
+  const insightsUnlocked = isFeatureUnlocked(journey, 'insights');
+  const breathingUnlocked = isFeatureUnlocked(journey, 'breathing');
+  const mcpUnlocked = isFeatureUnlocked(journey, 'mcp');
+
+  const unlockedViewsList = useMemo<AppView[]>(() => {
+    const list: AppView[] = ['focus'];
+    if (tasksUnlocked) list.push('tasks');
+    if (tagsUnlocked) list.push('tags');
+    if (insightsUnlocked) list.push('insights');
+    if (notesUnlocked) list.push('notes');
+    return list;
+  }, [tasksUnlocked, tagsUnlocked, insightsUnlocked, notesUnlocked]);
+
+  const unlockedViewsSet = useMemo(() => new Set<AppView>(unlockedViewsList), [unlockedViewsList]);
+
+  // Gentle guard: if a view is locked again (e.g., toggled back to guided unlocks), return to Focus
+  useEffect(() => {
+    if (!unlockedViewsSet.has(activeView)) {
+      setActiveView('focus');
+    }
+  }, [unlockedViewsSet, activeView]);
+
+  // Keep 24-hour "New" unlock badges automatically pruned & expiring cleanly
+  useEffect(() => {
+    const pruneNow = () => {
+      const now = Date.now();
+      setBadgeClockMs(now);
+      setDesk((prev) => {
+        if (!prev.unlockBadges) return prev;
+        const keys = Object.keys(prev.unlockBadges);
+        if (keys.length === 0) return prev;
+        const pruned = pruneExpiredUnlockBadges(prev.unlockBadges, now);
+        return Object.keys(pruned).length === keys.length
+          ? prev
+          : { ...prev, unlockBadges: pruned };
+      });
+    };
+    pruneNow();
+    const id = window.setInterval(pruneNow, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const newFeatures = useMemo(
+    () => getActiveNewFeaturesSet(desk.unlockBadges, badgeClockMs),
+    [desk.unlockBadges, badgeClockMs],
+  );
+
+  // Trigger serene Level-Up Celebration ONLY after completing a real pomodoro/flowtime
+  useEffect(() => {
+    const previous = pendingLevelCheckRef.current;
+    if (previous === null) return;
+    pendingLevelCheckRef.current = null;
+    if (
+      !desk.settings.unlockAllFeatures &&
+      rawLevelProgress.currentLevel.level > previous
+    ) {
+      const nowMs = Date.now();
+      const unlockedLevel = rawLevelProgress.currentLevel;
+      setBadgeClockMs(nowMs);
+      setDesk((prev) => ({
+        ...prev,
+        unlockBadges: recordLevelUnlockBadges(prev.unlockBadges, unlockedLevel, nowMs),
+      }));
+      if (desk.settings.chimeEnabled && desk.settings.celebrationSoundEnabled !== false) {
+        calmAudio.playCelebrationChord(desk.settings.chimeVolume);
+      }
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function' &&
+        (!('userActivation' in navigator) ||
+          (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive)
+      ) {
+        try {
+          navigator.vibrate([16, 36, 20]);
+        } catch {
+          // Ignore unsupported haptic failures
+        }
+      }
+      setJourneyModal({ mode: 'celebration', level: unlockedLevel });
+    }
+  }, [
+    desk.sessions.length,
+    desk.settings.unlockAllFeatures,
+    desk.settings.chimeEnabled,
+    desk.settings.celebrationSoundEnabled,
+    desk.settings.chimeVolume,
+    rawLevelProgress.currentLevel,
+  ]);
+
+  // Handle PWA Home-Screen Shortcuts (?action=focus|tasks|flowtime) once on mount
+  const shortcutHandledRef = useRef(false);
+  useEffect(() => {
+    if (shortcutHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    if (!action) return;
+    shortcutHandledRef.current = true;
+    if (action === 'tasks') {
+      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)), 'tasks')) {
+        setActiveView('tasks');
+      } else {
+        setJourneyModal({ mode: 'roadmap' });
+        notify('Complete 1 pomodoro to unlock Tasks, or unlock all in Your Journey.');
+      }
+    } else if (action === 'flowtime') {
+      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)), 'flowtime')) {
+        setMode('flowtime');
+        setElapsedSeconds(0);
+        setActiveView('focus');
+      } else {
+        setJourneyModal({ mode: 'roadmap' });
+        notify('Flowtime unlocks at Level 5, or unlock all in Your Journey.');
+      }
+    } else if (action === 'focus') {
+      setMode('focus');
+      setActiveView('focus');
+    }
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+  }, [desk.sessions, desk.settings.unlockAllFeatures, notify]);
+
+  // Keep Floating Mini Timer synchronized on every tick/mode/task change
+  useEffect(() => {
+    if (!miniTimerRef.current) return;
+    miniTimerRef.current.update({
+      displaySeconds: mode === 'flowtime' ? elapsedSeconds : remainingSeconds,
+      mode,
+      isRunning,
+      taskTitle: activeTask?.title ?? null,
+    });
+  }, [mode, elapsedSeconds, remainingSeconds, isRunning, activeTask]);
+
+  useEffect(() => {
+    return () => {
+      miniTimerRef.current?.close();
+      miniTimerRef.current = null;
+    };
+  }, []);
+
   // Completion handler kept in ref so timer interval stays clean
   const completeSessionRef = useRef<(completedMode: TimerMode, skipped: boolean) => void>(() => {});
 
@@ -467,6 +689,7 @@ export default function App() {
           category: activeTask?.category ?? 'General',
           reflection: '',
         };
+        pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
         setDesk((prev) => ({
           ...prev,
           sessions: [newSession, ...prev.sessions],
@@ -486,13 +709,16 @@ export default function App() {
       }
     }
 
+    clearActiveTimerInterval();
     const nextDuration = getModeDurationSeconds(nextMode, settings);
     setCycleCount(nextCycleCount);
     setMode(nextMode);
     setTotalSeconds(nextDuration);
     setRemainingSeconds(nextDuration);
+    setElapsedSeconds(0);
     halfwayFiredRef.current = false;
     lastTickSecondRef.current = null;
+    flowStartTimestampRef.current = null;
 
     const shouldAutoStart =
       !skipped &&
@@ -508,9 +734,33 @@ export default function App() {
     }
   };
 
-  // Drift-free Date.now() timer loop (resyncs instantly on mobile wake / visibilitychange)
+  // Drift-free Date.now() timer loop (supports both countdown and Flowtime count-up)
   useEffect(() => {
+    clearActiveTimerInterval();
     if (!isRunning) return;
+
+    if (mode === 'flowtime') {
+      if (flowStartTimestampRef.current === null) {
+        flowStartTimestampRef.current = Date.now() - elapsedRef.current * 1000;
+      }
+      const syncFlow = () => {
+        if (flowStartTimestampRef.current === null) return;
+        const nextElapsed = calculateElapsedFromStart(flowStartTimestampRef.current, Date.now());
+        setElapsedSeconds((prev) => (prev === nextElapsed ? prev : nextElapsed));
+      };
+      syncFlow();
+      timerIntervalRef.current = window.setInterval(syncFlow, 250);
+      document.addEventListener('visibilitychange', syncFlow);
+      window.addEventListener('focus', syncFlow);
+      window.addEventListener('pageshow', syncFlow);
+      return () => {
+        clearActiveTimerInterval();
+        document.removeEventListener('visibilitychange', syncFlow);
+        window.removeEventListener('focus', syncFlow);
+        window.removeEventListener('pageshow', syncFlow);
+      };
+    }
+
     if (endTimestampRef.current === null) {
       endTimestampRef.current = Date.now() + remainingRef.current * 1000;
     }
@@ -554,13 +804,13 @@ export default function App() {
     };
 
     syncClock();
-    const intervalId = window.setInterval(syncClock, 250);
+    timerIntervalRef.current = window.setInterval(syncClock, 250);
     document.addEventListener('visibilitychange', syncClock);
     window.addEventListener('focus', syncClock);
     window.addEventListener('pageshow', syncClock);
 
     return () => {
-      window.clearInterval(intervalId);
+      clearActiveTimerInterval();
       document.removeEventListener('visibilitychange', syncClock);
       window.removeEventListener('focus', syncClock);
       window.removeEventListener('pageshow', syncClock);
@@ -569,6 +819,7 @@ export default function App() {
     isRunning,
     mode,
     totalSeconds,
+    clearActiveTimerInterval,
     desk.settings.tickEnabled,
     desk.settings.halfwayCue,
     desk.settings.chimeEnabled,
@@ -577,6 +828,17 @@ export default function App() {
   ]);
 
   const handleToggleRun = useCallback(() => {
+    if (mode === 'flowtime') {
+      if (isRunning) {
+        flowStartTimestampRef.current = null;
+        setIsRunning(false);
+      } else {
+        flowStartTimestampRef.current = Date.now() - elapsedRef.current * 1000;
+        setIsRunning(true);
+      }
+      return;
+    }
+
     if (isRunning) {
       endTimestampRef.current = null;
       setIsRunning(false);
@@ -588,36 +850,176 @@ export default function App() {
       endTimestampRef.current = Date.now() + startFrom * 1000;
       setIsRunning(true);
     }
-  }, [isRunning, remainingSeconds, totalSeconds]);
+  }, [mode, isRunning, remainingSeconds, totalSeconds]);
 
   const handleSelectMode = useCallback(
     (nextMode: TimerMode) => {
-      endTimestampRef.current = null;
-      setIsRunning(false);
+      clearActiveTimerInterval();
       halfwayFiredRef.current = false;
       lastTickSecondRef.current = null;
-      const secs = getModeDurationSeconds(nextMode, desk.settings);
-      setMode(nextMode);
-      setTotalSeconds(secs);
-      setRemainingSeconds(secs);
+      const transition = resolveModeTransition({
+        currentMode: mode,
+        targetMode: nextMode,
+        isRunning,
+        settings: desk.settings,
+      });
+      endTimestampRef.current = transition.endTimestampMs;
+      flowStartTimestampRef.current = transition.flowStartTimestampMs;
+      setMode(transition.mode);
+      setTotalSeconds(transition.totalSeconds);
+      setRemainingSeconds(transition.remainingSeconds);
+      setElapsedSeconds(transition.elapsedSeconds);
+      setIsRunning(transition.isRunning);
+      setPausedSyncToken((n) => n + 1);
     },
-    [desk.settings],
+    [clearActiveTimerInterval, mode, isRunning, desk.settings],
   );
 
   const handleReset = useCallback(() => {
+    clearActiveTimerInterval();
     endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
     setIsRunning(false);
     halfwayFiredRef.current = false;
     lastTickSecondRef.current = null;
-    const secs = getModeDurationSeconds(mode, desk.settings);
-    setTotalSeconds(secs);
-    setRemainingSeconds(secs);
-  }, [mode, desk.settings]);
+    if (mode === 'flowtime') {
+      setElapsedSeconds(0);
+    } else {
+      const secs = getModeDurationSeconds(mode, desk.settings);
+      setTotalSeconds(secs);
+      setRemainingSeconds(secs);
+    }
+    setPausedSyncToken((n) => n + 1);
+  }, [clearActiveTimerInterval, mode, desk.settings]);
+
+  const handleFinishFlowtime = useCallback(() => {
+    const secs = elapsedRef.current;
+    if (secs < 60) {
+      notify('Flow for at least 1 minute to log a session and earn a break.');
+      return;
+    }
+    clearActiveTimerInterval();
+    const loggedMinutes = Math.max(1, Math.round(secs / 60));
+    const earnedBreakMin = calculateFlowtimeBreakMinutes(secs);
+    const earnedBreakSecs = earnedBreakMin * 60;
+    const newSessionId = makeId('sess');
+    const newSession: FocusSession = {
+      id: newSessionId,
+      mode: 'flowtime',
+      durationMinutes: loggedMinutes,
+      completedAt: new Date().toISOString(),
+      taskId: activeTask?.id ?? null,
+      taskTitle: activeTask?.title ?? 'Unlinked flowtime',
+      category: activeTask?.category ?? 'General',
+      reflection: '',
+    };
+
+    pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
+    setDesk((prev) => ({
+      ...prev,
+      sessions: [newSession, ...prev.sessions],
+      tasks: prev.activeTaskId
+        ? prev.tasks.map((t) =>
+            t.id === prev.activeTaskId
+              ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
+              : t,
+          )
+        : prev.tasks,
+    }));
+
+    if (desk.settings.chimeEnabled) {
+      calmAudio.playChime(desk.settings.chimeTone, desk.settings.chimeVolume, 'end');
+    }
+
+    flowStartTimestampRef.current = null;
+    halfwayFiredRef.current = false;
+    lastTickSecondRef.current = null;
+    setElapsedSeconds(0);
+    setCycleCount((c) => c + 1);
+    setMode('shortBreak');
+    setTotalSeconds(earnedBreakSecs);
+    setRemainingSeconds(earnedBreakSecs);
+    if (desk.settings.autoStartBreaks) {
+      endTimestampRef.current = Date.now() + earnedBreakSecs * 1000;
+      setIsRunning(true);
+    } else {
+      endTimestampRef.current = null;
+      setIsRunning(false);
+    }
+    notify(`Logged ${loggedMinutes}m flowtime · earned a ${earnedBreakMin}m break.`);
+  }, [clearActiveTimerInterval, activeTask, desk.settings, notify, rawLevelProgress.currentLevel.level]);
+
+  const handleToggleMiniTimer = useCallback(async () => {
+    if (miniTimerRef.current) {
+      miniTimerRef.current.close();
+      miniTimerRef.current = null;
+      setMiniTimerOpen(false);
+      return;
+    }
+    if (!isDocumentPipSupported()) {
+      notify('Floating mini timer requires a desktop Chromium browser (Chrome or Edge).');
+      return;
+    }
+    try {
+      const handle = await openFloatingMiniTimer(
+        {
+          displaySeconds: mode === 'flowtime' ? elapsedRef.current : remainingRef.current,
+          mode,
+          isRunning,
+          taskTitle: activeTask?.title ?? null,
+        },
+        {
+          onToggleRun: () => {
+            // Delegate cleanly via DOM click on primary button or direct state toggle
+            const toggleEvent = new CustomEvent('stilldesk:toggle-run');
+            window.dispatchEvent(toggleEvent);
+          },
+          onReset: () => {
+            window.dispatchEvent(new CustomEvent('stilldesk:reset-timer'));
+          },
+          onClose: () => {
+            miniTimerRef.current = null;
+            setMiniTimerOpen(false);
+          },
+        },
+      );
+      if (handle) {
+        miniTimerRef.current = handle;
+        setMiniTimerOpen(true);
+      }
+    } catch {
+      notify('Could not open floating mini timer.');
+    }
+  }, [mode, isRunning, activeTask, notify]);
+
+  // Listen to mini timer control events so PiP always calls fresh state handlers
+  useEffect(() => {
+    const onToggle = () => handleToggleRun();
+    const onReset = () => handleReset();
+    window.addEventListener('stilldesk:toggle-run', onToggle);
+    window.addEventListener('stilldesk:reset-timer', onReset);
+    return () => {
+      window.removeEventListener('stilldesk:toggle-run', onToggle);
+      window.removeEventListener('stilldesk:reset-timer', onReset);
+    };
+  }, [handleToggleRun, handleReset]);
+
+  const handleCycleTheme = useCallback(() => {
+    const current = resolveActiveTheme(desk.settings);
+    const next: DeskTheme =
+      current === 'light' ? 'paper' : current === 'paper' ? 'dark' : 'light';
+    setDesk((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, theme: next, darkMode: next === 'dark' },
+    }));
+  }, [desk.settings]);
 
   const handleSkip = useCallback(() => {
+    clearActiveTimerInterval();
     endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
     completeSessionRef.current(mode, true);
-  }, [mode]);
+  }, [clearActiveTimerInterval, mode]);
 
   const handleAdjustSeconds = useCallback(
     (delta: number) => {
@@ -755,6 +1157,7 @@ export default function App() {
         category: target.category,
         reflection: '',
       };
+      pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
       setDesk((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
@@ -766,7 +1169,7 @@ export default function App() {
       }));
       notify(`Logged 1 pomodoro for "${target.title}".`);
     },
-    [desk.tasks, desk.settings.focusMinutes, notify],
+    [desk.tasks, desk.settings.focusMinutes, notify, rawLevelProgress.currentLevel.level],
   );
 
   const handleDeleteTask = useCallback((id: string) => {
@@ -936,6 +1339,74 @@ export default function App() {
     }));
   }, []);
 
+  // Tag CRUD handlers
+  const handleAddTag = useCallback((name: string, color: TagColorId) => {
+    const newTag: DeskTag = {
+      id: makeId('tag'),
+      name,
+      color,
+      createdAt: new Date().toISOString(),
+    };
+    setDesk((prev) => ({ ...prev, tags: [...(prev.tags ?? []), newTag] }));
+  }, []);
+
+  const handleUpdateTag = useCallback(
+    (id: string, partial: Partial<Pick<DeskTag, 'name' | 'color'>>) => {
+      setDesk((prev) => ({
+        ...prev,
+        tags: (prev.tags ?? []).map((t) => (t.id === id ? { ...t, ...partial } : t)),
+      }));
+    },
+    [],
+  );
+
+  const handleDeleteTag = useCallback((id: string) => {
+    setDesk((prev) => ({
+      ...prev,
+      tags: (prev.tags ?? []).filter((t) => t.id !== id),
+      tasks: prev.tasks.map((t) =>
+        t.tagIds?.includes(id)
+          ? { ...t, tagIds: t.tagIds.filter((tid) => tid !== id) }
+          : t,
+      ),
+      notes: prev.notes.map((n) =>
+        n.tagIds?.includes(id)
+          ? { ...n, tagIds: n.tagIds.filter((tid) => tid !== id) }
+          : n,
+      ),
+    }));
+  }, []);
+
+  // Task ↔ Note link jump/create
+  const handleOpenOrCreateLinkedNote = useCallback(
+    (task: Task) => {
+      const existing = desk.notes.find((n) => n.linkedTaskId === task.id);
+      if (existing) {
+        setSelectedNoteId(existing.id);
+        setActiveView('notes');
+        return;
+      }
+      const id = makeId('note');
+      const now = new Date().toISOString();
+      const note: StudyNote = {
+        id,
+        title: task.title,
+        content: '',
+        category: task.category,
+        pinned: false,
+        linkedTaskId: task.id,
+        tagIds: task.tagIds ? [...task.tagIds] : [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setDesk((prev) => ({ ...prev, notes: [note, ...prev.notes] }));
+      setSelectedNoteId(id);
+      setActiveView('notes');
+      notify(`Created linked note for "${task.title}".`);
+    },
+    [desk.notes, notify],
+  );
+
   // Manual session log & delete
   const handleLogManualSession = useCallback(
     (entry: {
@@ -1014,24 +1485,20 @@ export default function App() {
   };
 
   // Account & Start Fresh handlers
-  const handleDismissWelcome = useCallback(() => {
-    setWelcomeDismissed(true);
-    saveWelcomeDismissed();
-  }, []);
-
   const handleStartFresh = useCallback(() => {
+    clearActiveTimerInterval();
     endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
     setIsRunning(false);
-    setCycleCount(1);
+    setCycleCount(0);
+    setElapsedSeconds(0);
     setDesk((prev) => createEmptyDeskData(prev.settings));
     setMode('focus');
     const secs = getModeDurationSeconds('focus', desk.settings);
     setTotalSeconds(secs);
     setRemainingSeconds(secs);
-    setWelcomeDismissed(true);
-    saveWelcomeDismissed();
     notify('Started fresh with a clean desk.');
-  }, [desk.settings, notify]);
+  }, [clearActiveTimerInterval, desk.settings, notify]);
 
   const handleAuthSuccess = useCallback(
     (payload: {
@@ -1040,6 +1507,15 @@ export default function App() {
       mcpToken?: string;
       isNewSignup: boolean;
     }) => {
+      if (syncTimeoutRef.current !== null) {
+        window.clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      // Prevent previous Guest/account traces from leaking across account switches
+      clearStoredDeskData();
+      void clearPrivateClientCaches();
+      setLastAgentAction(null);
+      setMcpRecentActive(false);
       setUser(payload.user);
       setAuthModalOpen(false);
       applyServerSnapshot(payload.snapshot);
@@ -1059,6 +1535,10 @@ export default function App() {
   );
 
   const handleLogout = useCallback(async () => {
+    if (syncTimeoutRef.current !== null) {
+      window.clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -1067,13 +1547,34 @@ export default function App() {
     } catch {
       // Proceed locally even if offline
     }
+    suppressSyncRef.current = true;
+    clearActiveTimerInterval();
+    endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
+    clearStoredDeskData();
+    await clearPrivateClientCaches();
+
+    const freshDesk = createEmptyDeskData();
+    const freshSeconds = getModeDurationSeconds('focus', freshDesk.settings);
     setUser(null);
+    setDesk(freshDesk);
+    setActiveView('focus');
+    setMode('focus');
+    setTotalSeconds(freshSeconds);
+    setRemainingSeconds(freshSeconds);
+    setElapsedSeconds(0);
+    setIsRunning(false);
+    setCycleCount(0);
     setRevealedMcpToken(null);
     setLastAgentAction(null);
     setMcpRecentActive(false);
+    setJourneyModal(null);
     hydratedRef.current = false;
+    window.setTimeout(() => {
+      suppressSyncRef.current = false;
+    }, 350);
     notify('Signed out. Back in Guest Mode.');
-  }, [notify]);
+  }, [clearActiveTimerInterval, notify]);
 
   const handleRegenerateMcpToken = useCallback(async () => {
     try {
@@ -1118,7 +1619,8 @@ export default function App() {
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (authModalOpen) setAuthModalOpen(false);
+        if (journeyModal) setJourneyModal(null);
+        else if (authModalOpen) setAuthModalOpen(false);
         else if (breathingOpen) setBreathingOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (zenOpen) setZenOpen(false);
@@ -1132,7 +1634,7 @@ export default function App() {
         handleToggleRun();
       } else if (e.key.toLowerCase() === 'r') {
         handleReset();
-      } else if (e.key.toLowerCase() === 's') {
+      } else if (e.key.toLowerCase() === 's' && mode !== 'flowtime') {
         handleSkip();
       } else if (e.key === '1') {
         handleSelectMode('focus');
@@ -1140,19 +1642,23 @@ export default function App() {
         handleSelectMode('shortBreak');
       } else if (e.key === '3') {
         handleSelectMode('longBreak');
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (e.key.toLowerCase() === 'm' && soundscapeUnlocked) {
         handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted });
-      } else if (e.key.toLowerCase() === 'z') {
+      } else if (e.key.toLowerCase() === 'z' && zenUnlocked) {
         setZenOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    journeyModal,
     authModalOpen,
     breathingOpen,
     settingsOpen,
     zenOpen,
+    mode,
+    soundscapeUnlocked,
+    zenUnlocked,
     handleToggleRun,
     handleReset,
     handleSkip,
@@ -1169,21 +1675,35 @@ export default function App() {
     ),
   );
 
+  const showSecondaryColumn = tasksUnlocked || scratchpadUnlocked;
+  const showStreakSummary = insightsUnlocked || desk.sessions.length > 0;
+  const activeSoundCount = Object.values(desk.settings.ambientVolumes).filter(
+    (v) => v > 0.01,
+  ).length;
+
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--text-primary)] transition-colors duration-200">
       <TopBar
         activeView={activeView}
+        unlockedViews={unlockedViewsSet}
+        newFeatures={newFeatures}
         onChangeView={setActiveView}
+        zenUnlocked={zenUnlocked}
+        soundscapeUnlocked={soundscapeUnlocked}
+        soundActiveCount={activeSoundCount}
+        soundMuted={desk.settings.ambientMuted}
+        onOpenSoundscape={() => setSoundDrawerOpen(true)}
+        breathingUnlocked={breathingUnlocked}
+        mcpUnlocked={mcpUnlocked}
         onEnterZen={() => setZenOpen(true)}
-        darkMode={desk.settings.darkMode}
-        onToggleDarkMode={() =>
-          handleUpdateSettings({ darkMode: !desk.settings.darkMode })
-        }
+        theme={activeTheme}
+        onCycleTheme={handleCycleTheme}
         onOpenBreathing={() => setBreathingOpen(true)}
         onOpenMcp={() => {
           setSettingsTab('mcp');
           setSettingsOpen(true);
         }}
+        onOpenJourney={() => setJourneyModal({ mode: 'roadmap' })}
         onOpenPreferences={() => {
           setSettingsTab('timer');
           setSettingsOpen(true);
@@ -1195,85 +1715,77 @@ export default function App() {
         }}
         onLogout={handleLogout}
         mcpRecentActive={mcpRecentActive}
+        journeyProgress={journey}
+        hasNewUnlock={newFeatures.size > 0}
+        levelPulseKey={journeyPulseKey}
       />
 
-      <main className="mx-auto max-w-[1200px] px-4 py-5 sm:px-8 sm:py-8 pb-32 md:pb-9">
+      <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-8 sm:py-8 pb-28 md:pb-9">
         {/* Active View */}
         {activeView === 'focus' && (
-          <div className="space-y-5">
-            {/* Calm inline streak/goal summary + optional Start fresh */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums">
-                <span>{streaks.currentStreak}-day streak</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatMinutesAsHours(todayStats.todayMinutes)} today</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {todayStats.todaySessions}/{desk.settings.dailyGoalPomodoros} pomodoros ({goalPct}%)
-                </span>
-              </div>
-
-              {welcomeDismissed && (desk.tasks.length > 0 || desk.sessions.length > 0) && (
-                <button
-                  type="button"
-                  onClick={handleStartFresh}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                >
-                  <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  <span>Start fresh</span>
-                </button>
-              )}
-            </div>
-
-            {/* Lightweight dismissible 3-step welcome hint for first-time visits */}
-            {!welcomeDismissed && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/80 px-4 py-3 text-xs text-[var(--text-secondary)]">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-medium text-[var(--text-primary)]">Quick start:</span>
-                  <span>1. Add a task</span>
-                  <span aria-hidden="true" className="text-[var(--text-muted)]">→</span>
-                  <span>2. Press Start</span>
-                  <span aria-hidden="true" className="text-[var(--text-muted)]">→</span>
-                  <span>3. Take a calm break</span>
+          <div className={showSecondaryColumn ? 'space-y-5' : 'mx-auto max-w-[540px] space-y-5 pt-2 sm:pt-6'}>
+            {/* Calm inline streak/goal summary once user has history or Insights unlocked */}
+            {showStreakSummary && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums">
+                  <span>{streaks.currentStreak}-day streak</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatMinutesAsHours(todayStats.todayMinutes)} today</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {todayStats.todaySessions}/{desk.settings.dailyGoalPomodoros} pomodoros ({goalPct}%)
+                  </span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+
+                {(desk.tasks.length > 0 || desk.sessions.length > 0) && (
                   <button
                     type="button"
                     onClick={handleStartFresh}
-                    className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent-focus)] hover:bg-[var(--accent-focus-soft)]/60 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    Start fresh
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>Start fresh</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleDismissWelcome}
-                    className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    Got it
-                  </button>
-                </div>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-              {/* Primary Left Column: Timer + Ambient Soundscape */}
-              <div className="lg:col-span-7 space-y-6">
-                <TimerRing
-                  mode={mode}
-                  remainingSeconds={remainingSeconds}
-                  totalSeconds={totalSeconds}
-                  isRunning={isRunning}
-                  cycleCount={cycleCount}
-                  longBreakInterval={desk.settings.longBreakInterval}
-                  activeTask={activeTask}
-                  onSelectMode={handleSelectMode}
-                  onToggleRun={handleToggleRun}
-                  onReset={handleReset}
-                  onSkip={handleSkip}
-                  onAdjustSeconds={handleAdjustSeconds}
-                  onOpenBreathing={() => setBreathingOpen(true)}
-                  onGoToTasks={() => setActiveView('tasks')}
-                />
+            {/* Layout adapts serenely: pure centered timer at Level 1, 2-column desk once tools unlock */}
+            <div className={showSecondaryColumn ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'space-y-5'}>
+              <div className={showSecondaryColumn ? 'lg:col-span-7 space-y-5' : 'space-y-5'}>
+                <div
+                  id="desk-timer-card"
+                  className={`rounded-3xl ${
+                    highlightedFeature === 'flowtime' ? 'animate-feature-highlight' : ''
+                  }`}
+                >
+                  <TimerRing
+                    mode={mode}
+                    remainingSeconds={remainingSeconds}
+                    elapsedSeconds={elapsedSeconds}
+                    totalSeconds={totalSeconds}
+                    isRunning={isRunning}
+                    cycleCount={cycleCount}
+                    longBreakInterval={desk.settings.longBreakInterval}
+                    activeTask={activeTask}
+                    tasksUnlocked={tasksUnlocked}
+                    flowtimeUnlocked={flowtimeUnlocked}
+                    miniTimerUnlocked={miniTimerUnlocked}
+                    breathingUnlocked={breathingUnlocked}
+                    flowtimeIsNew={newFeatures.has('flowtime')}
+                    miniTimerIsNew={newFeatures.has('miniTimer')}
+                    miniTimerOpen={miniTimerOpen}
+                    onSelectMode={handleSelectMode}
+                    onToggleRun={handleToggleRun}
+                    onReset={handleReset}
+                    onSkip={handleSkip}
+                    onFinishFlowtime={handleFinishFlowtime}
+                    onAdjustSeconds={handleAdjustSeconds}
+                    onToggleMiniTimer={handleToggleMiniTimer}
+                    onOpenBreathing={() => setBreathingOpen(true)}
+                    onGoToTasks={() => setActiveView('tasks')}
+                  />
+                </div>
 
                 {/* Optional calm reflection capture right after a completed pomodoro */}
                 {pendingReflectionSessionId && (
@@ -1288,122 +1800,186 @@ export default function App() {
                       >
                         Quick reflection from that pomodoro
                       </label>
-                    <input
-                      id="reflection-input"
-                      type="text"
-                      value={reflectionDraft}
-                      onChange={(e) => setReflectionDraft(e.target.value)}
-                      placeholder="One line about what went well or what comes next..."
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-focus)] focus:outline-none"
+                      <input
+                        id="reflection-input"
+                        type="text"
+                        value={reflectionDraft}
+                        onChange={(e) => setReflectionDraft(e.target.value)}
+                        placeholder="One line about what went well or what comes next..."
+                        className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-focus)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 sm:self-end">
+                      <button
+                        type="submit"
+                        className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-focus)] px-3.5 text-xs font-semibold text-white cursor-pointer dark:text-[#0f1714]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Save</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingReflectionSessionId(null)}
+                        aria-label="Dismiss reflection"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Inline Soundscape card on desktop once unlocked (mobile uses sleek floating button) */}
+                {soundscapeUnlocked && (
+                  <div
+                    id="desk-soundscape"
+                    className={`hidden md:block rounded-3xl ${
+                      highlightedFeature === 'soundscape' ? 'animate-feature-highlight' : ''
+                    }`}
+                  >
+                    <AmbientMixer
+                      settings={desk.settings}
+                      isNew={newFeatures.has('soundscape')}
+                      onChangeAmbientVolume={handleChangeAmbientVolume}
+                      onToggleAmbientMute={() =>
+                        handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
+                      }
+                      onResetAmbient={handleResetAmbient}
+                      onPreviewChime={handlePreviewChime}
+                      onUpdateSettings={handleUpdateSettings}
                     />
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 sm:self-end">
-                    <button
-                      type="submit"
-                      className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-focus)] px-3.5 text-xs font-semibold text-white cursor-pointer dark:text-[#0f1714]"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>Save</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingReflectionSessionId(null)}
-                      aria-label="Dismiss reflection"
-                      className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Inline Soundscape card on desktop; mobile uses floating Sound pill & slide-up drawer */}
-              <div className="hidden md:block">
-                <AmbientMixer
-                  settings={desk.settings}
-                  onChangeAmbientVolume={handleChangeAmbientVolume}
-                  onToggleAmbientMute={() =>
-                    handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
-                  }
-                  onResetAmbient={handleResetAmbient}
-                  onPreviewChime={handlePreviewChime}
-                  onUpdateSettings={handleUpdateSettings}
-                />
+                )}
               </div>
-            </div>
 
-            {/* Secondary Right Column: Inline Task Checklist + Brain Dump */}
-            <div className="lg:col-span-5 space-y-6">
-              <InlineTaskList
-                tasks={desk.tasks}
-                activeTaskId={desk.activeTaskId}
-                onSelectActive={(id) =>
-                  setDesk((prev) => ({ ...prev, activeTaskId: id }))
-                }
-                onToggleComplete={handleToggleTaskComplete}
-                onAddTask={(title, est, cat) => handleAddTask(title, est, cat)}
-                onIncrementPomodoro={handleIncrementPomodoro}
-                onDeleteTask={handleDeleteTask}
-                onClearCompleted={handleClearCompletedTasks}
-                onOpenFullTasks={() => setActiveView('tasks')}
-              />
+              {/* Secondary Right Column: unlocked progressively */}
+              {showSecondaryColumn && (
+                <div className="lg:col-span-5 space-y-6">
+                  {tasksUnlocked && (
+                    <InlineTaskList
+                      tasks={desk.tasks}
+                      activeTaskId={desk.activeTaskId}
+                      isNew={newFeatures.has('tasks')}
+                      onSelectActive={(id) =>
+                        setDesk((prev) => ({ ...prev, activeTaskId: id }))
+                      }
+                      onToggleComplete={handleToggleTaskComplete}
+                      onAddTask={(title, est, cat) => handleAddTask(title, est, cat)}
+                      onIncrementPomodoro={handleIncrementPomodoro}
+                      onDeleteTask={handleDeleteTask}
+                      onClearCompleted={handleClearCompletedTasks}
+                      onOpenFullTasks={() => setActiveView('tasks')}
+                    />
+                  )}
 
-              <QuickScratchpad
-                items={desk.scratchpad}
-                onAdd={handleAddScratch}
-                onPromoteToTask={handlePromoteScratch}
-                onDelete={handleDeleteScratch}
-              />
-            </div>
+                  {scratchpadUnlocked && (
+                    <div
+                      id="desk-scratchpad"
+                      className={`rounded-3xl ${
+                        highlightedFeature === 'scratchpad' ? 'animate-feature-highlight' : ''
+                      }`}
+                    >
+                      <QuickScratchpad
+                        items={desk.scratchpad}
+                        isNew={newFeatures.has('scratchpad')}
+                        onAdd={handleAddScratch}
+                        onPromoteToTask={handlePromoteScratch}
+                        onDelete={handleDeleteScratch}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {activeView === 'tasks' && (
-          <TasksView
+          <div className={`rounded-3xl ${highlightedFeature === 'tasks' ? 'animate-feature-highlight' : ''}`}>
+            <TasksView
+              tasks={desk.tasks}
+              activeTaskId={desk.activeTaskId}
+              tags={desk.tags ?? []}
+              notes={desk.notes}
+              tagsUnlocked={tagsUnlocked}
+              notesUnlocked={notesUnlocked}
+              onOpenOrCreateLinkedNote={handleOpenOrCreateLinkedNote}
+              onAddTask={handleAddTask}
+              onUpdateTask={handleUpdateTask}
+              onDeleteTask={handleDeleteTask}
+              onToggleComplete={handleToggleTaskComplete}
+              onIncrementPomodoro={handleIncrementPomodoro}
+              onMoveTask={handleMoveTask}
+              onFocusTask={(id) => {
+                setDesk((prev) => ({ ...prev, activeTaskId: id }));
+                handleSelectMode('focus');
+                setActiveView('focus');
+              }}
+              onAddSubtask={handleAddSubtask}
+              onToggleSubtask={handleToggleSubtask}
+              onDeleteSubtask={handleDeleteSubtask}
+              onClearCompleted={handleClearCompletedTasks}
+            />
+          </div>
+        )}
+
+        {activeView === 'tags' && (
+          <TagsView
+            tags={desk.tags ?? []}
             tasks={desk.tasks}
-            activeTaskId={desk.activeTaskId}
-            onAddTask={handleAddTask}
-            onUpdateTask={handleUpdateTask}
-            onDeleteTask={handleDeleteTask}
-            onToggleComplete={handleToggleTaskComplete}
-            onIncrementPomodoro={handleIncrementPomodoro}
-            onMoveTask={handleMoveTask}
+            notes={desk.notes}
+            notesUnlocked={notesUnlocked}
+            onAddTag={handleAddTag}
+            onUpdateTag={handleUpdateTag}
+            onDeleteTag={handleDeleteTag}
             onFocusTask={(id) => {
               setDesk((prev) => ({ ...prev, activeTaskId: id }));
               handleSelectMode('focus');
               setActiveView('focus');
             }}
-            onAddSubtask={handleAddSubtask}
-            onToggleSubtask={handleToggleSubtask}
-            onDeleteSubtask={handleDeleteSubtask}
-            onClearCompleted={handleClearCompletedTasks}
+            onOpenNote={(noteId) => {
+              setSelectedNoteId(noteId);
+              setActiveView('notes');
+            }}
           />
         )}
 
         {activeView === 'insights' && (
-          <InsightsView
-            sessions={desk.sessions}
-            focusMinutesSetting={desk.settings.focusMinutes}
-            dailyGoalPomodoros={desk.settings.dailyGoalPomodoros}
-            onLogManualSession={handleLogManualSession}
-            onDeleteSession={handleDeleteSession}
-            onExportCsv={handleExportCsv}
-          />
+          <div className={`rounded-3xl ${highlightedFeature === 'insights' ? 'animate-feature-highlight' : ''}`}>
+            <InsightsView
+              sessions={desk.sessions}
+              focusMinutesSetting={desk.settings.focusMinutes}
+              dailyGoalPomodoros={desk.settings.dailyGoalPomodoros}
+              onLogManualSession={handleLogManualSession}
+              onDeleteSession={handleDeleteSession}
+              onExportCsv={handleExportCsv}
+            />
+          </div>
         )}
 
         {activeView === 'notes' && (
-          <NotesView
-            notes={desk.notes}
-            isSynced={Boolean(user)}
-            onCreateNote={handleCreateNote}
-            onUpdateNote={handleUpdateNote}
-            onDeleteNote={handleDeleteNote}
-          />
+          <div className={`rounded-3xl ${highlightedFeature === 'notes' ? 'animate-feature-highlight' : ''}`}>
+            <NotesView
+              notes={desk.notes}
+              tasks={desk.tasks}
+              tags={desk.tags ?? []}
+              tagsUnlocked={tagsUnlocked}
+              initialSelectedNoteId={selectedNoteId}
+              isSynced={Boolean(user)}
+              onFocusTask={(id) => {
+                setDesk((prev) => ({ ...prev, activeTaskId: id }));
+                handleSelectMode('focus');
+                setActiveView('focus');
+              }}
+              onCreateNote={handleCreateNote}
+              onUpdateNote={handleUpdateNote}
+              onDeleteNote={handleDeleteNote}
+            />
+          </div>
         )}
       </main>
 
-      <footer className="mx-auto max-w-[1200px] px-5 pb-28 md:pb-10 pt-2 sm:px-8 text-center text-xs text-[var(--text-muted)]">
+      <footer className="mx-auto max-w-[1200px] px-5 pb-24 md:pb-10 pt-2 sm:px-8 text-center text-xs text-[var(--text-muted)]">
         Stilldesk · {user ? 'Synced privately to your account.' : 'Guest Mode · saved in your browser.'}
         <span className="desktop-hint">
           {' '}
@@ -1418,25 +1994,112 @@ export default function App() {
         </span>
       </footer>
 
-      {/* Mobile-only fixed bottom navigation & floating Soundscape drawer */}
-      <MobileBottomNav activeView={activeView} onChangeView={setActiveView} />
-
-      <SoundscapeDrawer
-        open={soundDrawerOpen}
-        onOpenChange={setSoundDrawerOpen}
-        settings={desk.settings}
-        onChangeAmbientVolume={handleChangeAmbientVolume}
-        onToggleAmbientMute={() =>
-          handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
-        }
-        onResetAmbient={handleResetAmbient}
-        onPreviewChime={handlePreviewChime}
-        onUpdateSettings={handleUpdateSettings}
+      {/* Mobile-only fixed bottom navigation (hidden cleanly at Level 1) */}
+      <MobileBottomNav
+        activeView={activeView}
+        unlockedViews={unlockedViewsList}
+        newFeatures={newFeatures}
+        onChangeView={setActiveView}
       />
+
+      {/* Compact single floating Sound button (shown on mobile once Soundscape unlocks) */}
+      {soundscapeUnlocked && (
+        <SoundscapeDrawer
+          open={soundDrawerOpen}
+          onOpenChange={setSoundDrawerOpen}
+          settings={desk.settings}
+          onChangeAmbientVolume={handleChangeAmbientVolume}
+          onToggleAmbientMute={() =>
+            handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
+          }
+          onResetAmbient={handleResetAmbient}
+          onPreviewChime={handlePreviewChime}
+          onUpdateSettings={handleUpdateSettings}
+        />
+      )}
 
       <OfflineIndicator />
 
       {/* Modals & Overlays */}
+      {journeyModal && (
+        <JourneyModal
+          mode={journeyModal.mode}
+          progress={journey}
+          celebratedLevel={journeyModal.level}
+          newFeatures={newFeatures}
+          unlockAllOverride={Boolean(desk.settings.unlockAllFeatures)}
+          onToggleUnlockAll={(next) => {
+            handleUpdateSettings({ unlockAllFeatures: next });
+            notify(next ? 'All Stilldesk features unlocked.' : 'Returned to guided unlocks.');
+          }}
+          onTryLevel={(level) => {
+            const wasCelebration = journeyModal.mode === 'celebration';
+            setJourneyModal(null);
+            if (wasCelebration) {
+              setJourneyPulseKey((k) => k + 1);
+            }
+            const target = level.highlightTarget;
+            if (target) {
+              if (highlightTimeoutRef.current !== null) {
+                window.clearTimeout(highlightTimeoutRef.current);
+              }
+              setHighlightedFeature(target);
+              highlightTimeoutRef.current = window.setTimeout(() => {
+                setHighlightedFeature(null);
+              }, 2400);
+            }
+            if (target === 'breathing') {
+              setActiveView('focus');
+              setBreathingOpen(true);
+            } else if (target === 'flowtime') {
+              handleSelectMode('flowtime');
+              setActiveView('focus');
+              window.requestAnimationFrame(() => {
+                document.getElementById('desk-timer-card')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                });
+              });
+            } else if (target === 'soundscape') {
+              setActiveView('focus');
+              if (window.innerWidth < 768) {
+                setSoundDrawerOpen(true);
+              } else {
+                window.requestAnimationFrame(() => {
+                  document.getElementById('desk-soundscape')?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'center',
+                  });
+                });
+              }
+            } else if (target === 'scratchpad') {
+              setActiveView('focus');
+              window.requestAnimationFrame(() => {
+                const el = document.getElementById('desk-scratchpad');
+                el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                document.getElementById('scratchpad-input')?.focus();
+              });
+            } else if (level.targetView) {
+              setActiveView(level.targetView);
+            }
+          }}
+          onLoadExamples={() => {
+            const seeded = createSeedData();
+            setDesk(seeded);
+            handleReset();
+            setJourneyModal(null);
+            notify('Loaded example desk with all tools unlocked.');
+          }}
+          onClose={() => {
+            const wasCelebration = journeyModal.mode === 'celebration';
+            setJourneyModal(null);
+            if (wasCelebration) {
+              setJourneyPulseKey((k) => k + 1);
+            }
+          }}
+        />
+      )}
+
       {settingsOpen && (
         <SettingsModal
           initialTab={settingsTab}
@@ -1464,6 +2127,7 @@ export default function App() {
             setDesk((prev) => createEmptyDeskData(prev.settings));
             handleReset();
           }}
+          onOpenJourney={() => setJourneyModal({ mode: 'roadmap' })}
           onClose={() => setSettingsOpen(false)}
           onNotify={notify}
         />
@@ -1485,7 +2149,7 @@ export default function App() {
       {zenOpen && (
         <ZenOverlay
           mode={mode}
-          remainingSeconds={remainingSeconds}
+          remainingSeconds={mode === 'flowtime' ? elapsedSeconds : remainingSeconds}
           totalSeconds={totalSeconds}
           isRunning={isRunning}
           backdropId={desk.settings.zenBackdrop}

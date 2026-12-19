@@ -7,6 +7,8 @@ import {
   type DeskSettings,
 } from '../types/desk';
 
+import { NewFeatureTag } from './NewFeatureTag';
+
 interface AmbientMixerProps {
   settings: DeskSettings;
   onChangeAmbientVolume: (id: AmbientChannelId, volume: number) => void;
@@ -16,6 +18,7 @@ interface AmbientMixerProps {
   onUpdateSettings: (partial: Partial<DeskSettings>) => void;
   idPrefix?: string;
   hideTitle?: boolean;
+  isNew?: boolean;
 }
 
 export function AmbientMixer({
@@ -27,6 +30,7 @@ export function AmbientMixer({
   onUpdateSettings,
   idPrefix = '',
   hideTitle = false,
+  isNew = false,
 }: AmbientMixerProps) {
   const activeCount = Object.values(settings.ambientVolumes).filter(
     (v) => v > 0.01,
@@ -40,8 +44,9 @@ export function AmbientMixer({
       <div className="flex items-center justify-between gap-4">
         <div>
           {!hideTitle && (
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Soundscape
+            <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+              <span>Soundscape</span>
+              {isNew && <NewFeatureTag compact />}
             </h2>
           )}
           <p className={`${hideTitle ? '' : 'mt-0.5 '}text-xs text-[var(--text-secondary)]`}>

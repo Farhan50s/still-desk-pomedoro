@@ -132,25 +132,52 @@ export function isRequestCsrfSafe(getHeader: (name: string) => string | undefine
   }
 }
 
+export type CookieSameSite = 'lax' | 'none';
+
+export function resolveSessionCookiePolicy(options: {
+  isProduction: boolean;
+  isSecureRequest: boolean;
+  configuredSameSite?: string;
+}): { secure: boolean; sameSite: CookieSameSite } {
+  const override = (options.configuredSameSite ?? '').trim().toLowerCase();
+  if (override === 'none') {
+    return { secure: true, sameSite: 'none' };
+  }
+  if (override === 'lax') {
+    return { secure: options.isProduction || options.isSecureRequest, sameSite: 'lax' };
+  }
+  if (options.isProduction) {
+    return { secure: true, sameSite: 'lax' };
+  }
+  if (options.isSecureRequest) {
+    return { secure: true, sameSite: 'none' };
+  }
+  return { secure: false, sameSite: 'lax' };
+}
+
 export function buildSessionCookieHeader(
   cookieName: string,
   value: string,
   maxAgeSeconds: number,
   isSecureContext: boolean,
+  sameSite: CookieSameSite = 'lax',
 ): string {
   const encoded = encodeURIComponent(value);
-  if (isSecureContext) {
+  if (sameSite === 'none') {
     return `${cookieName}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
   }
-  return `${cookieName}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax`;
+  const secureAttr = isSecureContext ? '; Secure' : '';
+  return `${cookieName}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly${secureAttr}; SameSite=Lax`;
 }
 
 export function buildClearSessionCookieHeader(
   cookieName: string,
   isSecureContext: boolean,
+  sameSite: CookieSameSite = 'lax',
 ): string {
-  if (isSecureContext) {
+  if (sameSite === 'none') {
     return `${cookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
   }
-  return `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+  const secureAttr = isSecureContext ? '; Secure' : '';
+  return `${cookieName}=; Path=/; Max-Age=0; HttpOnly${secureAttr}; SameSite=Lax`;
 }
