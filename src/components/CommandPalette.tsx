@@ -340,12 +340,11 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter(
-      (cmd) =>
-        cmd.label.toLowerCase().includes(q) ||
-        cmd.group.toLowerCase().includes(q) ||
-        cmd.keywords.toLowerCase().includes(q),
-    );
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return commands.filter((cmd) => {
+      const haystack = `${cmd.label} ${cmd.group} ${cmd.keywords}`.toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
   }, [commands, query]);
 
   useEffect(() => {

@@ -48,6 +48,9 @@ export function SoundscapeSettingsPanel({
   const fadeUnlocked = unlocked('audio:fade');
 
   const visible = normalizeVisibleAmbientChannels(settings.visibleAmbientChannels);
+  const unlockedChannelCount = AMBIENT_CHANNELS.filter((ch) => unlocked(`sound:${ch.id}`)).length;
+  const visibleUnlocked = visible.filter((id) => unlocked(`sound:${id}`));
+  const maxVisibleSlots = Math.min(VISIBLE_AMBIENT_COUNT, unlockedChannelCount);
   const warmth = settings.ambientWarmth ?? 0.55;
   const drift = settings.ambientDrift ?? 0.35;
   const fadeMs = settings.ambientFadeMs ?? 900;
@@ -89,9 +92,9 @@ export function SoundscapeSettingsPanel({
       return;
     }
 
-    // At 6/6: politely replace the first quiet (volume 0) visible sound so customization feels effortless
+    // At 6/6: politely replace the first quiet (volume 0) unlocked visible sound so customization feels effortless
     const quietIdx = visible.findIndex(
-      (cid) => (settings.ambientVolumes[cid] ?? 0) <= 0.01,
+      (cid) => unlocked(`sound:${cid}`) && (settings.ambientVolumes[cid] ?? 0) <= 0.01,
     );
     if (quietIdx !== -1) {
       const next = [...visible];
@@ -247,7 +250,7 @@ export function SoundscapeSettingsPanel({
         <div className="flex items-center justify-between gap-2">
           <span className={sectionTitleClass}>Visible Sounds</span>
           <span className={valueClass}>
-            {visible.length} / {VISIBLE_AMBIENT_COUNT}
+            {visibleUnlocked.length} / {maxVisibleSlots}
           </span>
         </div>
 

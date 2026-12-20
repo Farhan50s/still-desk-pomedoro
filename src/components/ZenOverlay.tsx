@@ -357,6 +357,7 @@ export function ZenOverlay({
             type="button"
             onClick={onToggleMute}
             aria-label={ambientMuted ? 'Unmute ambient audio' : 'Mute ambient audio'}
+            title={ambientMuted ? 'Unmute ambient audio (M)' : 'Mute ambient audio (M)'}
             className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${
               hasPhoto
                 ? 'bg-white/15 text-white hover:bg-white/25 backdrop-blur-sm'

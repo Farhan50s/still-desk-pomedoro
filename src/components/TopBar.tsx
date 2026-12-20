@@ -140,6 +140,10 @@ export function TopBar({
   const showDesktopTabs = visibleNavItems.length > 1;
   const themeMeta = getThemeMeta(theme);
   const ThemeIcon = themeMeta.Icon;
+  const hasMultipleThemes =
+    journeyProgress.unlockedAll ||
+    journeyProgress.unlockedIds.has('theme:paper') ||
+    journeyProgress.unlockedIds.has('theme:dark');
 
   const ringRadius = 9;
   const ringCircumference = 2 * Math.PI * ringRadius;
@@ -334,8 +338,16 @@ export function TopBar({
           <button
             type="button"
             onClick={onCycleTheme}
-            aria-label={`Theme: ${themeMeta.label}. Switch to ${themeMeta.nextLabel}`}
-            title={`${themeMeta.label} — click for ${themeMeta.nextLabel}`}
+            aria-label={
+              hasMultipleThemes
+                ? `Theme: ${themeMeta.label}. Switch to ${themeMeta.nextLabel}`
+                : `Theme: ${themeMeta.label}. More themes unlock at Level 5`
+            }
+            title={
+              hasMultipleThemes
+                ? `${themeMeta.label} — click for ${themeMeta.nextLabel}`
+                : `${themeMeta.label} — Warm Paper unlocks at Lv. 5`
+            }
             className="hidden md:flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <ThemeIcon className="h-4 w-4" aria-hidden="true" />

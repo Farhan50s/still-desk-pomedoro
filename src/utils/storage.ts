@@ -41,15 +41,18 @@ export function loadDeskData(): DeskData {
           parsed.settings?.visibleAmbientChannels,
         ),
         ambientWarmth:
-          typeof parsed.settings?.ambientWarmth === 'number'
+          typeof parsed.settings?.ambientWarmth === 'number' &&
+          Number.isFinite(parsed.settings.ambientWarmth)
             ? Math.max(0, Math.min(1, parsed.settings.ambientWarmth))
             : DEFAULT_SETTINGS.ambientWarmth,
         ambientDrift:
-          typeof parsed.settings?.ambientDrift === 'number'
+          typeof parsed.settings?.ambientDrift === 'number' &&
+          Number.isFinite(parsed.settings.ambientDrift)
             ? Math.max(0, Math.min(1, parsed.settings.ambientDrift))
             : DEFAULT_SETTINGS.ambientDrift,
         ambientFadeMs:
-          typeof parsed.settings?.ambientFadeMs === 'number'
+          typeof parsed.settings?.ambientFadeMs === 'number' &&
+          Number.isFinite(parsed.settings.ambientFadeMs)
             ? Math.max(150, Math.min(4000, Math.round(parsed.settings.ambientFadeMs)))
             : DEFAULT_SETTINGS.ambientFadeMs,
       },

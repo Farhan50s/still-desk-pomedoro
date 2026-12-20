@@ -61,18 +61,22 @@ class CalmAudioEngine {
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
   }
 
   private ensureMasterBus(ctx: AudioContext): GainNode {
@@ -878,7 +882,8 @@ class CalmAudioEngine {
     }
 
     for (const [id, rawVol] of entries) {
-      const target = muted ? 0 : Math.max(0, Math.min(1, rawVol ?? 0));
+      const safeVol = typeof rawVol === 'number' && Number.isFinite(rawVol) ? rawVol : 0;
+      const target = muted ? 0 : Math.max(0, Math.min(1, safeVol));
       const existing = this.channels.get(id);
 
       if (target <= 0.005) {
@@ -924,20 +929,25 @@ class CalmAudioEngine {
   }
 
   public playTick(volume = 0.25): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.018);
-    gain.gain.setValueAtTime(Math.max(0.01, volume * 0.055), now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.025);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.03);
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const safeVol = Number.isFinite(volume) ? volume : 0.25;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.018);
+      gain.gain.setValueAtTime(Math.max(0.01, safeVol * 0.055), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.025);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.03);
+    } catch {
+      // Ignore autoplay or closed AudioContext errors gracefully
+    }
   }
 
   public playChime(
@@ -945,12 +955,14 @@ class CalmAudioEngine {
     volume = 0.65,
     variant: 'end' | 'halfway' | 'break' = 'end',
   ): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const master = ctx.createGain();
-    master.gain.value = Math.max(0.02, Math.min(1, volume)) * (variant === 'halfway' ? 0.35 : 0.6);
-    master.connect(ctx.destination);
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const safeVol = Number.isFinite(volume) ? volume : 0.65;
+      const now = ctx.currentTime;
+      const master = ctx.createGain();
+      master.gain.value = Math.max(0.02, Math.min(1, safeVol)) * (variant === 'halfway' ? 0.35 : 0.6);
+      master.connect(ctx.destination);
 
     const playPartial = (
       freq: number,
@@ -977,40 +989,44 @@ class CalmAudioEngine {
       return;
     }
 
-    if (tone === 'bowl') {
-      const base = variant === 'break' ? 329.63 : 261.63;
-      playPartial(base, 0, 3.8, 0.52, 'sine');
-      playPartial(base * 2.003, 0, 2.8, 0.2, 'sine');
-      playPartial(base * 2.996, 0, 1.9, 0.12, 'sine');
-      if (variant === 'break') {
-        playPartial(base * 1.25, 0.45, 3.2, 0.36, 'sine');
+      if (tone === 'bowl') {
+        const base = variant === 'break' ? 329.63 : 261.63;
+        playPartial(base, 0, 3.8, 0.52, 'sine');
+        playPartial(base * 2.003, 0, 2.8, 0.2, 'sine');
+        playPartial(base * 2.996, 0, 1.9, 0.12, 'sine');
+        if (variant === 'break') {
+          playPartial(base * 1.25, 0.45, 3.2, 0.36, 'sine');
+        }
+      } else if (tone === 'bell') {
+        playPartial(523.25, 0, 2.6, 0.48, 'sine');
+        playPartial(1046.5, 0, 1.8, 0.16, 'sine');
+        playPartial(659.25, variant === 'break' ? 0.32 : 0.42, 2.5, 0.4, 'sine');
+      } else if (tone === 'marimba') {
+        playPartial(392, 0, 0.55, 0.55, 'triangle');
+        playPartial(493.88, 0.14, 0.6, 0.5, 'triangle');
+        playPartial(587.33, 0.28, 0.9, 0.52, 'triangle');
+        if (variant === 'break') {
+          playPartial(783.99, 0.44, 1.1, 0.38, 'triangle');
+        }
+      } else {
+        playPartial(880, 0, 1.9, 0.28, 'sine');
+        playPartial(1174.66, 0.18, 2.1, 0.25, 'sine');
+        playPartial(1318.51, 0.36, 2.4, 0.22, 'sine');
       }
-    } else if (tone === 'bell') {
-      playPartial(523.25, 0, 2.6, 0.48, 'sine');
-      playPartial(1046.5, 0, 1.8, 0.16, 'sine');
-      playPartial(659.25, variant === 'break' ? 0.32 : 0.42, 2.5, 0.4, 'sine');
-    } else if (tone === 'marimba') {
-      playPartial(392, 0, 0.55, 0.55, 'triangle');
-      playPartial(493.88, 0.14, 0.6, 0.5, 'triangle');
-      playPartial(587.33, 0.28, 0.9, 0.52, 'triangle');
-      if (variant === 'break') {
-        playPartial(783.99, 0.44, 1.1, 0.38, 'triangle');
-      }
-    } else {
-      playPartial(880, 0, 1.9, 0.28, 'sine');
-      playPartial(1174.66, 0.18, 2.1, 0.25, 'sine');
-      playPartial(1318.51, 0.36, 2.4, 0.22, 'sine');
+    } catch {
+      // Ignore autoplay or closed AudioContext errors gracefully
     }
   }
 
   public playCelebrationChord(volume = 0.55): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const master = ctx.createGain();
-    const safeVol = Math.max(0.02, Math.min(1, volume));
-    master.gain.setValueAtTime(safeVol * 0.34, now);
-    master.connect(ctx.destination);
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const master = ctx.createGain();
+      const safeVol = Number.isFinite(volume) ? Math.max(0.02, Math.min(1, volume)) : 0.55;
+      master.gain.setValueAtTime(safeVol * 0.34, now);
+      master.connect(ctx.destination);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -1045,6 +1061,9 @@ class CalmAudioEngine {
       gain.connect(filter);
       osc.start(now + note.delay);
       osc.stop(now + note.delay + note.duration + 0.08);
+    }
+    } catch {
+      // Ignore autoplay or closed AudioContext errors gracefully
     }
   }
 }

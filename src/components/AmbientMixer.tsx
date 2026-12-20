@@ -113,6 +113,7 @@ export function AmbientMixer({
             type="button"
             onClick={onToggleAmbientMute}
             aria-label={settings.ambientMuted ? 'Unmute ambient audio' : 'Mute ambient audio'}
+            title={settings.ambientMuted ? 'Unmute ambient audio (M)' : 'Mute ambient audio (M)'}
             className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer ${
               settings.ambientMuted
                 ? 'bg-[var(--surface-subtle)] text-[var(--text-muted)]'

@@ -61,6 +61,7 @@ import {
 import { clearPrivateClientCaches } from './utils/clientCache';
 import { createEmptyDeskData, createSeedData } from './utils/seedData';
 import { calmAudio } from './utils/audio';
+import { resolveGlobalShortcut } from './utils/shortcuts';
 import {
   requestWakeLock,
   sendDeskNotification,
@@ -1900,64 +1901,80 @@ export default function App() {
     }
   }, [notify]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (uses pure guard helper to ignore inputs, contenteditable, Command Palette, repeats, and modifier combos)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isTyping =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+      const action = resolveGlobalShortcut(
+        {
+          key: e.key,
+          code: e.code,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+          repeat: e.repeat,
+          target: e.target as HTMLElement | null,
+        },
+        {
+          paletteOpen,
+          hasOpenOverlay: Boolean(
+            journeyModal || authModalOpen || breathingOpen || settingsOpen || soundDrawerOpen || zenOpen,
+          ),
+          mode,
+          soundscapeUnlocked,
+          commandPaletteUnlocked,
+          zenUnlocked,
+        },
+      );
 
-      // Quick command palette: Cmd/Ctrl + K (capture phase prevents browser URL bar hijack)
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        (e.key.toLowerCase() === 'k' || e.code === 'KeyK')
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (commandPaletteUnlocked) {
+      switch (action.type) {
+        case 'togglePalette':
+          e.preventDefault();
+          e.stopPropagation();
           setPaletteOpen((v) => !v);
-        } else {
+          return;
+        case 'paletteLocked':
+          e.preventDefault();
+          e.stopPropagation();
           notify('Command Palette unlocks at Level 10 (or in Demo / Unlock All).');
-        }
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (paletteOpen) setPaletteOpen(false);
-        else if (journeyModal) setJourneyModal(null);
-        else if (authModalOpen) setAuthModalOpen(false);
-        else if (breathingOpen) setBreathingOpen(false);
-        else if (settingsOpen) setSettingsOpen(false);
-        else if (soundDrawerOpen) setSoundDrawerOpen(false);
-        else if (zenOpen) setZenOpen(false);
-        return;
-      }
-
-      if (paletteOpen || isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleToggleRun();
-      } else if (e.key.toLowerCase() === 'r') {
-        handleReset();
-      } else if (e.key.toLowerCase() === 's' && mode !== 'flowtime') {
-        handleSkip();
-      } else if (e.key === '1') {
-        handleSelectMode('focus');
-      } else if (e.key === '2') {
-        handleSelectMode('shortBreak');
-      } else if (e.key === '3') {
-        handleSelectMode('longBreak');
-      } else if (e.key.toLowerCase() === 'm' && soundscapeUnlocked) {
-        handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted });
-      } else if (e.key.toLowerCase() === 'z' && zenUnlocked) {
-        setZenOpen((v) => !v);
+          return;
+        case 'escape':
+          if (paletteOpen) setPaletteOpen(false);
+          else if (journeyModal) setJourneyModal(null);
+          else if (authModalOpen) setAuthModalOpen(false);
+          else if (breathingOpen) setBreathingOpen(false);
+          else if (settingsOpen) setSettingsOpen(false);
+          else if (soundDrawerOpen) setSoundDrawerOpen(false);
+          else if (zenOpen) setZenOpen(false);
+          return;
+        case 'toggleRun':
+          e.preventDefault();
+          handleToggleRun();
+          return;
+        case 'reset':
+          handleReset();
+          return;
+        case 'skip':
+          handleSkip();
+          return;
+        case 'selectMode':
+          handleSelectMode(action.mode);
+          return;
+        case 'toggleMute':
+          setDesk((prev) => {
+            const nextMuted = !prev.settings.ambientMuted;
+            notify(nextMuted ? 'Soundscape muted.' : 'Soundscape unmuted.');
+            return {
+              ...prev,
+              settings: { ...prev.settings, ambientMuted: nextMuted },
+            };
+          });
+          return;
+        case 'toggleZen':
+          setZenOpen((v) => !v);
+          return;
+        default:
+          return;
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
@@ -1978,8 +1995,6 @@ export default function App() {
     handleReset,
     handleSkip,
     handleSelectMode,
-    handleUpdateSettings,
-    desk.settings.ambientMuted,
     notify,
   ]);
 
