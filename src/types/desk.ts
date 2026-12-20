@@ -205,17 +205,17 @@ export const ZEN_BACKDROPS: Array<{
   {
     id: 'morning',
     label: 'Morning Desk',
-    src: '/src/assets/images/zen_morning_desk_1797659677763.jpg',
+    src: '/images/zen_morning_desk.jpg',
   },
   {
     id: 'rainy',
     label: 'Rainy Window',
-    src: '/src/assets/images/zen_rainy_window_1797659678370.jpg',
+    src: '/images/zen_rainy_window.jpg',
   },
   {
     id: 'library',
     label: 'Quiet Library',
-    src: '/src/assets/images/zen_quiet_library_1797659680766.jpg',
+    src: '/images/zen_quiet_library.jpg',
   },
 ];
 

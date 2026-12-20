@@ -30,14 +30,14 @@ export function SoundscapeDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Soundscape controls"
-      className="fixed inset-0 z-50 md:hidden flex items-end justify-center bg-black/40 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end justify-center bg-black/35 backdrop-blur-xs"
       onClick={() => onOpenChange(false)}
     >
       <div
-        className="animate-sheet-up w-full max-h-[82vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--canvas)] p-4 pb-safe shadow-2xl"
+        className="animate-sheet-up md:animate-none w-full md:max-w-[380px] max-h-[82vh] md:max-h-none md:h-full overflow-y-auto rounded-t-3xl md:rounded-t-none md:rounded-l-3xl border-t md:border-t-0 md:border-l border-[var(--border)] bg-[var(--canvas)] p-4 md:p-6 pb-safe shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] md:hidden" aria-hidden="true" />
         <div className="mb-3 flex items-center justify-between px-2">
           <span
             className="text-lg font-medium text-[var(--text-primary)]"

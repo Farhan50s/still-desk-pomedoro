@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'stilldesk-v2';
+const CACHE_VERSION = 'stilldesk-v3';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -11,9 +11,9 @@ const APP_SHELL_ASSETS = [
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
-  '/src/assets/images/zen_morning_desk_1797659677763.jpg',
-  '/src/assets/images/zen_rainy_window_1797659678370.jpg',
-  '/src/assets/images/zen_quiet_library_1797659680766.jpg',
+  '/images/zen_morning_desk.jpg',
+  '/images/zen_rainy_window.jpg',
+  '/images/zen_quiet_library.jpg',
 ];
 
 function isPrivateOrDynamicPath(pathname) {

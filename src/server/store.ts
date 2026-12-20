@@ -7,6 +7,8 @@ import {
   sanitizeDeskSyncPayload,
 } from '../mcp/engine.ts';
 import type { ServerDeskSnapshot } from '../mcp/types.ts';
+import { DEFAULT_SETTINGS } from '../types/desk.ts';
+import { createEmptyDeskData } from '../utils/seedData.ts';
 
 const DEFAULT_FILENAME = 'stilldesk-state.json';
 
@@ -31,7 +33,7 @@ export function normalizePersistedSnapshot(raw: unknown): ServerDeskSnapshot | n
     return null;
   }
   const candidate = raw as Record<string, unknown>;
-  const baseline = createInitialSnapshot();
+  const baseline = createInitialSnapshot(createEmptyDeskData(DEFAULT_SETTINGS));
   const sanitized = sanitizeDeskSyncPayload(candidate, baseline);
   if (!sanitized) return null;
 
@@ -114,7 +116,7 @@ export function createJsonDeskStore(options?: {
 
   const load = (): ServerDeskSnapshot => {
     if (!fs.existsSync(filePath)) {
-      const initial = createInitialSnapshot();
+      const initial = createInitialSnapshot(createEmptyDeskData(DEFAULT_SETTINGS));
       try {
         save(initial);
       } catch (err) {
@@ -135,7 +137,7 @@ export function createJsonDeskStore(options?: {
       console.warn('Stilldesk store could not read persisted state; re-initializing:', err);
     }
 
-    const fallback = createInitialSnapshot();
+    const fallback = createInitialSnapshot(createEmptyDeskData(DEFAULT_SETTINGS));
     try {
       save(fallback);
     } catch {

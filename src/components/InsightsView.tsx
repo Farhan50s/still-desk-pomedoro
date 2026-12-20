@@ -9,6 +9,7 @@ import {
   computeCategoryBreakdown,
   computeDailySeries,
   computeHeatmapDays,
+  computeHourlyDistribution,
   computeStreaks,
   computeTodayStats,
   formatMinutesAsHours,
@@ -46,6 +47,7 @@ export function InsightsView({
   onExportCsv,
 }: InsightsViewProps) {
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualDuration, setManualDuration] = useState(focusMinutesSetting);
@@ -61,6 +63,7 @@ export function InsightsView({
     () => computeHeatmapDays(sessions, 28, dailyGoalMinutes),
     [sessions, dailyGoalMinutes],
   );
+  const hourly = useMemo(() => computeHourlyDistribution(sessions), [sessions]);
   const categories = useMemo(() => computeCategoryBreakdown(sessions), [sessions]);
 
   const weekMinutes = series.reduce((sum, p) => sum + p.minutes, 0);
@@ -372,6 +375,87 @@ export function InsightsView({
           </div>
         </section>
       </div>
+
+      {/* Peak focus hours (24-hour rhythm) */}
+      <section
+        aria-label="Peak focus hours"
+        data-testid="peak-focus-hours-card"
+        className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              Peak focus hours
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              When your completed focus sessions land across the day
+            </p>
+          </div>
+          {hourly.peakWindowLabel && (
+            <div className="text-xs font-medium text-[var(--accent-focus)] tabular-nums">
+              Sweet spot: {hourly.peakWindowLabel}
+            </div>
+          )}
+        </div>
+
+        {hourly.totalMinutes === 0 ? (
+          <p className="mt-6 text-xs text-[var(--text-muted)]">
+            Complete a few focus sessions to uncover your quietest, most productive hours.
+          </p>
+        ) : (
+          <div className="mt-6">
+            <div
+              className="flex h-28 items-end gap-1 sm:gap-1.5 pt-5"
+              role="img"
+              aria-label={`Hourly focus chart. Strongest window is ${hourly.peakWindowLabel}.`}
+            >
+              {hourly.buckets.map((bucket) => {
+                const heightPct =
+                  bucket.minutes === 0
+                    ? 4
+                    : Math.max(12, Math.round(bucket.intensity * 100));
+                const isHovered = hoveredHour === bucket.hour;
+                return (
+                  <div
+                    key={bucket.hour}
+                    className="relative flex flex-1 flex-col items-center justify-end h-full"
+                    onMouseEnter={() => setHoveredHour(bucket.hour)}
+                    onMouseLeave={() => setHoveredHour(null)}
+                  >
+                    {isHovered && (
+                      <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-10 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] shadow-sm tabular-nums pointer-events-none">
+                        {bucket.fullLabel} · {bucket.minutes}m ({bucket.sessions})
+                      </div>
+                    )}
+                    <div
+                      className="w-full rounded-t-md transition-all duration-300"
+                      style={{
+                        height: `${heightPct}%`,
+                        backgroundColor:
+                          bucket.minutes === 0
+                            ? 'var(--surface-subtle)'
+                            : bucket.isPeak
+                              ? 'var(--accent-focus)'
+                              : `color-mix(in srgb, var(--accent-focus) ${Math.round(
+                                  28 + bucket.intensity * 48,
+                                )}%, var(--surface))`,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-2 flex items-center justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
+              {hourly.buckets.map((bucket) => (
+                <span key={bucket.hour} className="flex-1 text-center">
+                  {bucket.hour % 3 === 0 ? bucket.shortLabel : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Category breakdown + Session history */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">

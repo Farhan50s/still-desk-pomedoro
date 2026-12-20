@@ -82,6 +82,13 @@ import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { AuthModal } from './components/AuthModal';
 import { BreathingPacer } from './components/BreathingPacer';
 import { ZenOverlay } from './components/ZenOverlay';
+import { CommandPalette } from './components/CommandPalette';
+import {
+  enqueueDeskSync,
+  flushQueuedDeskSync,
+  getSyncQueueStorageKey,
+  readQueuedDeskSync,
+} from './utils/offlineSyncQueue';
 import type { AgentActionEvent, ServerDeskSnapshot } from './mcp/types';
 import type { PublicUser } from './server/types';
 
@@ -131,6 +138,9 @@ export default function App() {
   const [breathingOpen, setBreathingOpen] = useState(false);
   const [zenOpen, setZenOpen] = useState(false);
   const [soundDrawerOpen, setSoundDrawerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
+  const [isSyncingQueue, setIsSyncingQueue] = useState(false);
   const [journeyModal, setJourneyModal] = useState<{
     mode: 'roadmap' | 'celebration';
     level?: JourneyLevelDef | null;
@@ -143,6 +153,7 @@ export default function App() {
 
   // Guest Mode + Multi-user account state
   const [user, setUser] = useState<PublicUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [revealedMcpToken, setRevealedMcpToken] = useState<string | null>(null);
@@ -210,15 +221,16 @@ export default function App() {
     }, 60_000);
   }, []);
 
-  // Persist desk data locally ONLY in Guest Mode (signed-in accounts live securely on the server)
+  // Persist desk data locally ONLY in Guest Mode after auth check finishes
+  // (prevents signed-in reloads or accounts from leaving data in localStorage)
   useEffect(() => {
-    if (user) return;
+    if (!authChecked || user) return;
     saveDeskData(desk);
-  }, [desk, user]);
+  }, [authChecked, desk, user]);
 
-  // Persist timer runtime locally ONLY in Guest Mode so offline mobile reloads stay accurate
+  // Persist timer runtime locally ONLY in Guest Mode after auth check finishes
   useEffect(() => {
-    if (user) return;
+    if (!authChecked || user) return;
     saveTimerRuntime({
       mode,
       totalSeconds,
@@ -228,7 +240,7 @@ export default function App() {
       endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
       flowStartTimestampMs: mode === 'flowtime' && isRunning ? flowStartTimestampRef.current : null,
     });
-  }, [user, mode, totalSeconds, remainingSeconds, elapsedSeconds, isRunning, cycleCount]);
+  }, [authChecked, user, mode, totalSeconds, remainingSeconds, elapsedSeconds, isRunning, cycleCount]);
 
   // Check active session on mount (no login wall — Guest Mode works immediately if null)
   useEffect(() => {
@@ -237,10 +249,31 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { user?: PublicUser | null } | null) => {
         if (cancelled) return;
-        setUser(data?.user ?? null);
+        const authedUser = data?.user ?? null;
+        if (authedUser) {
+          // Immediately remove any leftover Guest Mode data or other users' queues,
+          // while preserving this exact user's pending offline sync queue across reload.
+          const ownQueueKey = getSyncQueueStorageKey(authedUser.id);
+          clearStoredDeskData([ownQueueKey]);
+          void clearPrivateClientCaches();
+          setHasPendingSync(Boolean(readQueuedDeskSync(authedUser.id)));
+          setSelectedNoteId(null);
+          setPendingReflectionSessionId(null);
+          setReflectionDraft('');
+          setJourneyModal(null);
+          setUser(authedUser);
+        } else {
+          setHasPendingSync(false);
+          setUser(null);
+        }
       })
       .catch(() => {
         // Offline stays cleanly in Guest Mode
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAuthChecked(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -368,13 +401,72 @@ export default function App() {
     };
   }, [user, applyServerSnapshot, notify, markMcpActivity]);
 
+  // Flush queued signed-in changes whenever connectivity returns
+  const flushUserOfflineQueue = useCallback(
+    async (userId: string) => {
+      if (!readQueuedDeskSync(userId)) {
+        setHasPendingSync(false);
+        return;
+      }
+      setIsSyncingQueue(true);
+      const result = await flushQueuedDeskSync({ userId });
+      setIsSyncingQueue(false);
+      if (result === 'flushed') {
+        setHasPendingSync(false);
+        notify('Synced your offline changes.');
+      } else if (result === 'auth_error' || result === 'rejected' || result === 'empty') {
+        setHasPendingSync(false);
+      } else {
+        setHasPendingSync(true);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    if (!user) {
+      setHasPendingSync(false);
+      setIsSyncingQueue(false);
+      return;
+    }
+    const onOnline = () => {
+      void flushUserOfflineQueue(user.id);
+    };
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void flushUserOfflineQueue(user.id);
+    }
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [user, flushUserOfflineQueue]);
+
   // Debounced sync of user-initiated changes to the isolated backend store (signed-in only)
+  // Queues the latest snapshot locally if offline or unreachable so it replays on reconnect.
   useEffect(() => {
     if (!user || !hydratedRef.current || suppressSyncRef.current) return;
     if (syncTimeoutRef.current !== null) {
       window.clearTimeout(syncTimeoutRef.current);
     }
+    const activeUserId = user.id;
+    const payload = {
+      activeView,
+      timer: {
+        mode,
+        totalSeconds,
+        remainingSeconds: mode === 'flowtime' ? elapsedRef.current : remainingRef.current,
+        isRunning,
+        cycleCount,
+        endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
+      },
+      desk,
+    };
+
     syncTimeoutRef.current = window.setTimeout(() => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        enqueueDeskSync(activeUserId, clientIdRef.current, payload);
+        setHasPendingSync(true);
+        return;
+      }
+
       fetch('/api/desk', {
         method: 'PUT',
         headers: {
@@ -382,21 +474,22 @@ export default function App() {
           'X-Client-Id': clientIdRef.current,
           'X-Requested-With': 'Stilldesk',
         },
-        body: JSON.stringify({
-          activeView,
-          timer: {
-            mode,
-            totalSeconds,
-            remainingSeconds: mode === 'flowtime' ? elapsedRef.current : remainingRef.current,
-            isRunning,
-            cycleCount,
-            endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
-          },
-          desk,
-        }),
-      }).catch(() => {
-        // Offline gracefully stays local-first until connection returns
-      });
+        body: JSON.stringify(payload),
+      })
+        .then((res) => {
+          if (res.ok) {
+            setHasPendingSync(false);
+            return;
+          }
+          if (res.status >= 500) {
+            enqueueDeskSync(activeUserId, clientIdRef.current, payload);
+            setHasPendingSync(true);
+          }
+        })
+        .catch(() => {
+          enqueueDeskSync(activeUserId, clientIdRef.current, payload);
+          setHasPendingSync(true);
+        });
     }, 180);
 
     return () => {
@@ -1511,11 +1604,26 @@ export default function App() {
         window.clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = null;
       }
-      // Prevent previous Guest/account traces from leaking across account switches
+      // Completely clear any leftover Guest Mode storage, caches, and transient UI state on login/signup
+      clearActiveTimerInterval();
+      endTimestampRef.current = null;
+      flowStartTimestampRef.current = null;
       clearStoredDeskData();
       void clearPrivateClientCaches();
       setLastAgentAction(null);
       setMcpRecentActive(false);
+      setRevealedMcpToken(null);
+      setSelectedNoteId(null);
+      setPendingReflectionSessionId(null);
+      setReflectionDraft('');
+      setJourneyModal(null);
+      setBreathingOpen(false);
+      setZenOpen(false);
+      setSoundDrawerOpen(false);
+      setPaletteOpen(false);
+      setHasPendingSync(false);
+      setIsSyncingQueue(false);
+      setAuthChecked(true);
       setUser(payload.user);
       setAuthModalOpen(false);
       applyServerSnapshot(payload.snapshot);
@@ -1528,10 +1636,11 @@ export default function App() {
         setSettingsOpen(true);
         notify(`Welcome, ${payload.user.displayName}! Your personal MCP token is ready.`);
       } else {
+        setSettingsOpen(false);
         notify(`Signed in as ${payload.user.displayName}.`);
       }
     },
-    [applyServerSnapshot, notify],
+    [applyServerSnapshot, clearActiveTimerInterval, notify],
   );
 
   const handleLogout = useCallback(async () => {
@@ -1568,7 +1677,17 @@ export default function App() {
     setRevealedMcpToken(null);
     setLastAgentAction(null);
     setMcpRecentActive(false);
+    setSelectedNoteId(null);
+    setPendingReflectionSessionId(null);
+    setReflectionDraft('');
     setJourneyModal(null);
+    setBreathingOpen(false);
+    setZenOpen(false);
+    setSoundDrawerOpen(false);
+    setPaletteOpen(false);
+    setHasPendingSync(false);
+    setIsSyncingQueue(false);
+    setSettingsOpen(false);
     hydratedRef.current = false;
     window.setTimeout(() => {
       suppressSyncRef.current = false;
@@ -1618,16 +1737,25 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      // Quick command palette: Cmd/Ctrl + K (works anywhere)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
       if (e.key === 'Escape') {
-        if (journeyModal) setJourneyModal(null);
+        if (paletteOpen) setPaletteOpen(false);
+        else if (journeyModal) setJourneyModal(null);
         else if (authModalOpen) setAuthModalOpen(false);
         else if (breathingOpen) setBreathingOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
+        else if (soundDrawerOpen) setSoundDrawerOpen(false);
         else if (zenOpen) setZenOpen(false);
         return;
       }
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (paletteOpen || isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -1651,10 +1779,12 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    paletteOpen,
     journeyModal,
     authModalOpen,
     breathingOpen,
     settingsOpen,
+    soundDrawerOpen,
     zenOpen,
     mode,
     soundscapeUnlocked,
@@ -2018,7 +2148,7 @@ export default function App() {
         />
       )}
 
-      <OfflineIndicator />
+      <OfflineIndicator hasPendingSync={hasPendingSync} isSyncing={isSyncingQueue} />
 
       {/* Modals & Overlays */}
       {journeyModal && (
@@ -2155,16 +2285,61 @@ export default function App() {
           backdropId={desk.settings.zenBackdrop}
           activeTask={activeTask}
           ambientMuted={desk.settings.ambientMuted}
+          ambientVolumes={desk.settings.ambientVolumes}
+          soundscapeUnlocked={soundscapeUnlocked}
           onToggleRun={handleToggleRun}
           onSkip={handleSkip}
           onToggleMute={() =>
             handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
           }
+          onChangeAmbientVolume={handleChangeAmbientVolume}
+          onResetAmbient={handleResetAmbient}
           onChangeBackdrop={(id) => handleUpdateSettings({ zenBackdrop: id })}
           onOpenBreathing={() => setBreathingOpen(true)}
           onExit={() => setZenOpen(false)}
         />
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        isRunning={isRunning}
+        mode={mode}
+        theme={activeTheme}
+        ambientMuted={desk.settings.ambientMuted}
+        unlockedViews={unlockedViewsSet}
+        flowtimeUnlocked={flowtimeUnlocked}
+        zenUnlocked={zenUnlocked}
+        soundscapeUnlocked={soundscapeUnlocked}
+        breathingUnlocked={breathingUnlocked}
+        tasks={desk.tasks}
+        activeTaskId={desk.activeTaskId}
+        onToggleRun={handleToggleRun}
+        onReset={handleReset}
+        onSkip={handleSkip}
+        onSelectMode={handleSelectMode}
+        onChangeView={setActiveView}
+        onSelectTask={(taskId) =>
+          setDesk((prev) => ({ ...prev, activeTaskId: taskId }))
+        }
+        onEnterZen={() => setZenOpen(true)}
+        onOpenSoundscape={() => setSoundDrawerOpen(true)}
+        onToggleMute={() =>
+          handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
+        }
+        onOpenBreathing={() => setBreathingOpen(true)}
+        onSetTheme={(nextTheme) =>
+          handleUpdateSettings({
+            theme: nextTheme,
+            darkMode: nextTheme === 'dark',
+          })
+        }
+        onOpenJourney={() => setJourneyModal({ mode: 'roadmap' })}
+        onOpenPreferences={() => {
+          setSettingsTab('timer');
+          setSettingsOpen(true);
+        }}
+      />
 
       {/* Subtle transient feedback toast (clears mobile bottom nav cleanly) */}
       {toast && (

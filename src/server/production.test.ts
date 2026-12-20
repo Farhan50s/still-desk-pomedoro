@@ -12,7 +12,14 @@ import {
   hashToken,
   resolveSessionCookiePolicy,
 } from './auth.ts';
-import { createPostgresDeskRepository, type QueryablePool } from './postgresRepository.ts';
+import {
+  buildPgSslConfig,
+  createPostgresDeskRepository,
+  isSelfSignedCertError,
+  stripSslModeParam,
+  type QueryablePool,
+} from './postgresRepository.ts';
+import { createStilldeskApp } from './app.ts';
 import { createRateLimiter } from './rateLimit.ts';
 import { createDeskRepositoryAdapter } from './repositoryFactory.ts';
 import { clearPrivateClientCaches } from '../utils/clientCache.ts';
@@ -390,4 +397,107 @@ test('clearPrivateClientCaches purges runtime caches and cached /api/ entries wh
     'https://stilldesk.app/api/desk',
     'https://stilldesk.app/api/auth/me',
   ]);
+});
+
+test('postgres TLS helpers strip conflicting sslmode params and detect self-signed chain errors', () => {
+  const cleaned = stripSslModeParam(
+    'postgresql://user:pass@aws-0-us-west-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true',
+  );
+  assert.equal(cleaned.includes('sslmode='), false);
+  assert.equal(cleaned.includes('pgbouncer=true'), true);
+
+  // Remote hosts default to strict verification unless overridden
+  assert.deepEqual(
+    buildPgSslConfig('postgresql://user:pass@db.example.com:5432/postgres'),
+    { rejectUnauthorized: true },
+  );
+  assert.deepEqual(
+    buildPgSslConfig('postgresql://user:pass@db.example.com:5432/postgres', false),
+    { rejectUnauthorized: false },
+  );
+  assert.equal(
+    buildPgSslConfig('postgresql://user:pass@localhost:5432/postgres'),
+    undefined,
+  );
+
+  assert.equal(
+    isSelfSignedCertError(Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' })),
+    true,
+  );
+  assert.equal(isSelfSignedCertError(new Error('self-signed certificate in certificate chain')), true);
+  assert.equal(isSelfSignedCertError(new Error('unable to verify the first certificate')), true);
+  assert.equal(isSelfSignedCertError(new Error('password authentication failed')), false);
+});
+
+test('shared createStilldeskApp factory initializes cleanly for Node and Vercel adapters', async () => {
+  const pool = createFakePgPool();
+  const repo = createPostgresDeskRepository({ pool });
+  await repo.init();
+  const owner = await repo.getOwnerSnapshot();
+  assert.equal(owner.desk.tasks.length, 0);
+  assert.equal(owner.desk.sessions.length, 0);
+  assert.equal(owner.desk.notes.length, 0);
+  assert.equal((owner.desk.tags ?? []).length, 0);
+  const instance = await createStilldeskApp({ repo, isProduction: true });
+  assert.equal(typeof instance.app, 'function');
+  assert.equal(instance.repo.backend, 'postgres');
+  await instance.cleanup();
+  assert.equal(pool.closed, true);
+});
+
+test('clearStoredDeskData removes all current and legacy stilldesk* browser storage keys', async () => {
+  const { clearStoredDeskData } = await import('../utils/storage.ts');
+  const makeStorage = (initial: Record<string, string>) => {
+    const map = new Map(Object.entries(initial));
+    return {
+      get length() {
+        return map.size;
+      },
+      key(i: number) {
+        return [...map.keys()][i] ?? null;
+      },
+      getItem(k: string) {
+        return map.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        map.set(k, v);
+      },
+      removeItem(k: string) {
+        map.delete(k);
+      },
+      clear() {
+        map.clear();
+      },
+      dump() {
+        return Object.fromEntries(map.entries());
+      },
+    };
+  };
+
+  const fakeLocal = makeStorage({
+    stilldesk_state_v1: '{"tasks":["leftover"]}',
+    stilldesk_timer_v1: '{"isRunning":true}',
+    stilldesk_legacy_pref: 'old',
+    unrelated_key: 'keep',
+  });
+  const fakeSession = makeStorage({
+    stilldesk_temp_draft: 'draft',
+    other_session: 'keep',
+  });
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: fakeLocal,
+    sessionStorage: fakeSession,
+  };
+  try {
+    clearStoredDeskData();
+    assert.deepEqual(fakeLocal.dump(), { unrelated_key: 'keep' });
+    assert.deepEqual(fakeSession.dump(), { other_session: 'keep' });
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

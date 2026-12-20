@@ -254,6 +254,42 @@ export function TopBar({
             )}
           </button>
 
+          {/* Desktop quick Soundscape toggle */}
+          {soundscapeUnlocked && onOpenSoundscape && (
+            <button
+              type="button"
+              onClick={onOpenSoundscape}
+              data-testid="topbar-soundscape-btn"
+              aria-label={
+                soundMuted
+                  ? 'Open soundscape (muted)'
+                  : soundActiveCount > 0
+                    ? `Open soundscape (${soundActiveCount} active)`
+                    : 'Open soundscape'
+              }
+              title={
+                soundMuted
+                  ? 'Soundscape (muted)'
+                  : soundActiveCount > 0
+                    ? `Soundscape (${soundActiveCount} active)`
+                    : 'Soundscape'
+              }
+              className="relative hidden md:flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              {soundMuted ? (
+                <VolumeX className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              {!soundMuted && soundActiveCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent-focus)]"
+                />
+              )}
+            </button>
+          )}
+
           {/* Desktop 3-theme cycle button */}
           <button
             type="button"

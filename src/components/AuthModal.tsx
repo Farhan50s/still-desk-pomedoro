@@ -26,7 +26,7 @@ export function AuthModal({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [importGuest, setImportGuest] = useState(guestDesk.tasks.length > 0);
+  const [importGuest, setImportGuest] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

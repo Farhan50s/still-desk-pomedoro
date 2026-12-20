@@ -277,3 +277,88 @@ export function countWords(text: string): number {
   if (!trimmed) return 0;
   return trimmed.split(/\s+/).length;
 }
+
+export interface HourlyFocusBucket {
+  hour: number; // 0-23
+  shortLabel: string; // e.g., "12a", "9a", "12p", "6p"
+  fullLabel: string; // e.g., "9 AM"
+  minutes: number;
+  sessions: number;
+  intensity: number; // 0..1 relative to max hour
+  isPeak: boolean;
+}
+
+export interface HourlyDistributionResult {
+  buckets: HourlyFocusBucket[];
+  maxMinutes: number;
+  totalMinutes: number;
+  peakHour: number | null;
+  peakWindowLabel: string | null;
+}
+
+export function formatHourLabel(hour: number, style: 'short' | 'full' = 'full'): string {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  const period = h < 12 ? (style === 'short' ? 'a' : ' AM') : style === 'short' ? 'p' : ' PM';
+  const twelve = h % 12 === 0 ? 12 : h % 12;
+  return `${twelve}${period}`;
+}
+
+export function computeHourlyDistribution(
+  sessions: FocusSession[],
+): HourlyDistributionResult {
+  const focus = getFocusSessions(sessions);
+  const raw = Array.from({ length: 24 }, () => ({ minutes: 0, sessions: 0 }));
+
+  for (const s of focus) {
+    const dt = new Date(s.completedAt);
+    const hour = dt.getHours();
+    if (!Number.isFinite(hour) || hour < 0 || hour > 23) continue;
+    raw[hour].minutes += Math.max(0, s.durationMinutes);
+    raw[hour].sessions += 1;
+  }
+
+  let maxMinutes = 0;
+  let totalMinutes = 0;
+  let peakHour: number | null = null;
+  for (let h = 0; h < 24; h += 1) {
+    totalMinutes += raw[h].minutes;
+    if (raw[h].minutes > maxMinutes) {
+      maxMinutes = raw[h].minutes;
+      peakHour = h;
+    }
+  }
+
+  let peakWindowLabel: string | null = null;
+  if (totalMinutes > 0 && peakHour !== null) {
+    // Pick the strongest contiguous 2-hour window (wrapping midnight gracefully)
+    let bestStart = peakHour;
+    let bestSum = -1;
+    for (let h = 0; h < 24; h += 1) {
+      const sum = raw[h].minutes + raw[(h + 1) % 24].minutes;
+      if (sum > bestSum) {
+        bestSum = sum;
+        bestStart = h;
+      }
+    }
+    const endHour = (bestStart + 2) % 24;
+    peakWindowLabel = `${formatHourLabel(bestStart, 'full')} – ${formatHourLabel(endHour, 'full')}`;
+  }
+
+  const buckets: HourlyFocusBucket[] = raw.map((entry, hour) => ({
+    hour,
+    shortLabel: formatHourLabel(hour, 'short'),
+    fullLabel: formatHourLabel(hour, 'full'),
+    minutes: entry.minutes,
+    sessions: entry.sessions,
+    intensity: maxMinutes > 0 ? entry.minutes / maxMinutes : 0,
+    isPeak: peakHour !== null && hour === peakHour && entry.minutes > 0,
+  }));
+
+  return {
+    buckets,
+    maxMinutes,
+    totalMinutes,
+    peakHour,
+    peakWindowLabel,
+  };
+}

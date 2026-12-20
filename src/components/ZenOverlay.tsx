@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -6,8 +7,18 @@ import {
   VolumeX,
   Wind,
   SkipForward,
+  Sliders,
+  RotateCcw,
+  X,
 } from 'lucide-react';
-import { ZEN_BACKDROPS, type BackdropId, type Task, type TimerMode } from '../types/desk';
+import {
+  AMBIENT_CHANNELS,
+  ZEN_BACKDROPS,
+  type AmbientChannelId,
+  type BackdropId,
+  type Task,
+  type TimerMode,
+} from '../types/desk';
 import {
   calculateProgress,
   formatTime,
@@ -24,9 +35,13 @@ interface ZenOverlayProps {
   backdropId: BackdropId;
   activeTask: Task | null;
   ambientMuted: boolean;
+  ambientVolumes: Record<AmbientChannelId, number>;
+  soundscapeUnlocked?: boolean;
   onToggleRun: () => void;
   onSkip: () => void;
   onToggleMute: () => void;
+  onChangeAmbientVolume: (id: AmbientChannelId, volume: number) => void;
+  onResetAmbient: () => void;
   onChangeBackdrop: (id: BackdropId) => void;
   onOpenBreathing: () => void;
   onExit: () => void;
@@ -40,17 +55,46 @@ export function ZenOverlay({
   backdropId,
   activeTask,
   ambientMuted,
+  ambientVolumes,
+  soundscapeUnlocked = true,
   onToggleRun,
   onSkip,
   onToggleMute,
+  onChangeAmbientVolume,
+  onResetAmbient,
   onChangeBackdrop,
   onOpenBreathing,
   onExit,
 }: ZenOverlayProps) {
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const mixerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!mixerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (mixerRef.current && !mixerRef.current.contains(e.target as Node)) {
+        setMixerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMixerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [mixerOpen]);
+
   const backdrop =
     ZEN_BACKDROPS.find((b) => b.id === backdropId) ?? ZEN_BACKDROPS[0];
   const progress = calculateProgress(remainingSeconds, totalSeconds);
   const hasPhoto = Boolean(backdrop.src);
+  const activeChannelCount = Object.values(ambientVolumes).filter((v) => v > 0.01).length;
 
   const size = 320;
   const stroke = 6;
@@ -64,18 +108,18 @@ export function ZenOverlay({
       aria-modal="true"
       aria-label="Zen focus mode"
       className={`fixed inset-0 z-40 flex flex-col justify-between p-6 sm:p-10 transition-colors duration-300 ${
-        hasPhoto ? 'text-white' : 'bg-[var(--canvas)] text-[var(--text-primary)]'
+        hasPhoto ? 'bg-[#0e1513] text-white' : 'bg-[var(--canvas)] text-[var(--text-primary)]'
       }`}
     >
       {/* Ambient photography backdrop with measured contrast scrim */}
       {backdrop.src && (
         <>
           <img
+            key={backdrop.id}
             src={backdrop.src}
             alt=""
             aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-500"
           />
           <div
             aria-hidden="true"
@@ -85,7 +129,7 @@ export function ZenOverlay({
       )}
 
       {/* Top row */}
-      <div className="relative z-10 flex items-center justify-between gap-4">
+      <div className="relative z-20 flex items-center justify-between gap-4">
         <span
           className="text-lg font-medium tracking-[-0.02em]"
           style={{ fontFamily: 'var(--font-display)' }}
@@ -94,6 +138,160 @@ export function ZenOverlay({
         </span>
 
         <div className="flex items-center gap-2">
+          {soundscapeUnlocked && (
+            <div ref={mixerRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMixerOpen((v) => !v)}
+                aria-label="Open Zen sound mixer"
+                aria-expanded={mixerOpen}
+                aria-haspopup="dialog"
+                data-testid="zen-mixer-toggle"
+                className={`relative inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors cursor-pointer ${
+                  hasPhoto
+                    ? mixerOpen
+                      ? 'bg-white/25 text-white backdrop-blur-sm'
+                      : 'bg-white/15 text-white hover:bg-white/25 backdrop-blur-sm'
+                    : mixerOpen
+                      ? 'border border-[var(--accent-focus)]/40 bg-[var(--accent-focus-soft)] text-[var(--accent-focus)]'
+                      : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Mixer</span>
+                {!ambientMuted && activeChannelCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                      hasPhoto
+                        ? 'bg-white/25 text-white'
+                        : 'bg-[var(--accent-focus)]/15 text-[var(--accent-focus)]'
+                    }`}
+                  >
+                    {activeChannelCount}
+                  </span>
+                )}
+              </button>
+
+              {mixerOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Zen ambient sound mixer"
+                  data-testid="zen-mixer-panel"
+                  className={`absolute right-0 mt-2.5 w-[min(310px,calc(100vw-2.5rem))] rounded-2xl border p-4 shadow-2xl ${
+                    hasPhoto
+                      ? 'border-white/15 bg-[#101815]/88 text-white backdrop-blur-xl'
+                      : 'border-[var(--border)] bg-[var(--surface)]/95 text-[var(--text-primary)] backdrop-blur-md'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-current/10">
+                    <div>
+                      <div className="text-sm font-semibold leading-tight">
+                        Sound Mixer
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[11px] tabular-nums ${
+                          hasPhoto ? 'text-white/65' : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {activeChannelCount === 0
+                          ? 'Layer calm ambient sounds'
+                          : ambientMuted
+                            ? `${activeChannelCount} paused (muted)`
+                            : `${activeChannelCount} active`}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {activeChannelCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onResetAmbient}
+                          aria-label="Reset ambient channels"
+                          title="Reset all"
+                          className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                            hasPhoto
+                              ? 'text-white/70 hover:bg-white/12 hover:text-white'
+                              : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setMixerOpen(false)}
+                        aria-label="Close Zen sound mixer"
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                          hasPhoto
+                            ? 'text-white/70 hover:bg-white/12 hover:text-white'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 space-y-3">
+                    {AMBIENT_CHANNELS.map((channel) => {
+                      const val = ambientVolumes[channel.id] ?? 0;
+                      const pct = Math.round(val * 100);
+                      return (
+                        <div key={channel.id} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <label
+                              htmlFor={`zen-ambient-${channel.id}`}
+                              className="flex items-center gap-1.5 font-medium"
+                            >
+                              <span>{channel.label}</span>
+                              <span
+                                className={`text-[10px] font-normal ${
+                                  hasPhoto ? 'text-white/50' : 'text-[var(--text-muted)]'
+                                }`}
+                              >
+                                {channel.hint}
+                              </span>
+                            </label>
+                            <span
+                              className={`text-[11px] tabular-nums ${
+                                pct > 0
+                                  ? hasPhoto
+                                    ? 'text-white font-medium'
+                                    : 'text-[var(--accent-focus)] font-medium'
+                                  : hasPhoto
+                                    ? 'text-white/45'
+                                    : 'text-[var(--text-muted)]'
+                              }`}
+                            >
+                              {pct}%
+                            </span>
+                          </div>
+                          <input
+                            id={`zen-ambient-${channel.id}`}
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={val}
+                            onChange={(e) =>
+                              onChangeAmbientVolume(channel.id, Number(e.target.value))
+                            }
+                            aria-label={`${channel.label} volume`}
+                            className={`h-1.5 w-full cursor-pointer appearance-none rounded-full ${
+                              hasPhoto
+                                ? 'bg-white/20 accent-white'
+                                : 'bg-[var(--surface-subtle)] accent-[var(--accent-focus)]'
+                            }`}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onToggleMute}

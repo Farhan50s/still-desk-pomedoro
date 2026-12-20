@@ -132,10 +132,34 @@ export function saveTimerRuntime(timer: PersistedTimerRuntime): void {
   }
 }
 
-export function clearStoredDeskData(): void {
+function sweepStilldeskKeys(storage: Storage, preserveKeys: Set<string>): void {
+  const keysToRemove: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key && key.toLowerCase().startsWith('stilldesk') && !preserveKeys.has(key)) {
+      keysToRemove.push(key);
+    }
+  }
+  for (const key of keysToRemove) {
+    storage.removeItem(key);
+  }
+}
+
+export function clearStoredDeskData(preserveKeys: string[] = []): void {
+  const preserveSet = new Set(preserveKeys);
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.removeItem(TIMER_STORAGE_KEY);
+    if (!preserveSet.has(STORAGE_KEY)) {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+    if (!preserveSet.has(TIMER_STORAGE_KEY)) {
+      window.localStorage.removeItem(TIMER_STORAGE_KEY);
+    }
+    sweepStilldeskKeys(window.localStorage, preserveSet);
+  } catch {
+    // Ignore storage failures gracefully
+  }
+  try {
+    sweepStilldeskKeys(window.sessionStorage, preserveSet);
   } catch {
     // Ignore storage failures gracefully
   }

@@ -89,6 +89,69 @@ function shouldUseSsl(connectionString: string): boolean {
   }
 }
 
+/**
+ * Removes sslmode / sslrootcert / sslcert / sslkey query parameters so node-postgres
+ * does not silently overwrite our explicit `ssl` Pool configuration object.
+ */
+export function stripSslModeParam(connectionString: string): string {
+  try {
+    const parsed = new URL(connectionString);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    return parsed.toString();
+  } catch {
+    return connectionString.replace(/([?&])sslmode=[^&]*&?/gi, '$1').replace(/[?&]$/, '');
+  }
+}
+
+export function buildPgSslConfig(
+  connectionString: string,
+  sslRejectUnauthorizedOverride?: boolean,
+): { ca?: string; rejectUnauthorized: boolean } | undefined {
+  if (!shouldUseSsl(connectionString)) return undefined;
+
+  const customCa = (process.env.PG_CA_CERT ?? '').trim();
+  if (customCa) {
+    return {
+      ca: customCa.replace(/\\n/g, '\n'),
+      rejectUnauthorized: true,
+    };
+  }
+
+  if (sslRejectUnauthorizedOverride !== undefined) {
+    return { rejectUnauthorized: sslRejectUnauthorizedOverride };
+  }
+
+  const envSetting = (process.env.PG_SSL_REJECT_UNAUTHORIZED ?? '').trim().toLowerCase();
+  if (envSetting === 'false' || envSetting === '0') {
+    return { rejectUnauthorized: false };
+  }
+
+  return { rejectUnauthorized: true };
+}
+
+export function isSelfSignedCertError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code ?? '').toUpperCase();
+  const message = String((err as { message?: unknown }).message ?? '').toLowerCase();
+  if (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'
+  ) {
+    return true;
+  }
+  return (
+    message.includes('self-signed certificate') ||
+    message.includes('self signed certificate') ||
+    message.includes('unable to verify the first certificate') ||
+    message.includes('unable to get local issuer certificate')
+  );
+}
+
 function mapUserRow(row: Record<string, unknown>): UserRecord {
   return {
     id: String(row.id),
@@ -124,19 +187,29 @@ function cloneLiveSnapshot(snapshot: ServerDeskSnapshot): ServerDeskSnapshot {
  */
 export function createPostgresDeskRepository(options: {
   connectionString?: string;
+  sslRejectUnauthorized?: boolean;
   pool?: QueryablePool;
 }): AsyncDeskRepository {
-  const pool: QueryablePool =
-    options.pool ??
-    new Pool({
-      connectionString: options.connectionString,
-      ssl: options.connectionString && shouldUseSsl(options.connectionString)
-        ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' }
-        : undefined,
-      max: 5,
-      idleTimeoutMillis: 30_000,
+  let pool: QueryablePool;
+  if (options.pool) {
+    pool = options.pool;
+  } else {
+    const rawConn = options.connectionString ?? '';
+    const ssl = rawConn ? buildPgSslConfig(rawConn, options.sslRejectUnauthorized) : undefined;
+    const isServerless = process.env.VERCEL === '1';
+    const pgPool = new Pool({
+      connectionString: rawConn && ssl ? stripSslModeParam(rawConn) : rawConn,
+      ssl,
+      max: isServerless ? 3 : 5,
+      idleTimeoutMillis: isServerless ? 10_000 : 30_000,
       connectionTimeoutMillis: 8_000,
     });
+    // Prevent idle serverless DB disconnects (scale-to-zero) from crashing the Node process
+    pgPool.on('error', (err) => {
+      console.warn('[Stilldesk] Idle PostgreSQL client error:', err.message);
+    });
+    pool = pgPool;
+  }
 
   return {
     backend: 'postgres',
@@ -146,7 +219,7 @@ export function createPostgresDeskRepository(options: {
         await pool.query(stmt);
       }
       // Ensure owner fallback desk row exists without overwriting existing state
-      const initialOwner = createInitialSnapshot();
+      const initialOwner = createCleanUserSnapshot();
       await pool.query(
         `INSERT INTO desks (scope_id, user_id, snapshot, revision, updated_at)
          VALUES ($1, NULL, $2::jsonb, $3, $4)
@@ -364,7 +437,7 @@ export function createPostgresDeskRepository(options: {
       const parsed = normalizePersistedSnapshot(raw);
       if (parsed) return cloneLiveSnapshot(parsed);
 
-      const fresh = createInitialSnapshot();
+      const fresh = createCleanUserSnapshot();
       await this.saveOwnerSnapshot(fresh);
       return cloneLiveSnapshot(fresh);
     },

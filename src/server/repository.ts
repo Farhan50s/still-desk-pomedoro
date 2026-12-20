@@ -21,7 +21,7 @@ function createDefaultDatabase(ownerSnapshot?: ServerDeskSnapshot): AuthDatabase
     version: 1,
     users: [],
     sessions: [],
-    ownerSnapshot: ownerSnapshot ?? createInitialSnapshot(),
+    ownerSnapshot: ownerSnapshot ?? createCleanUserSnapshot(),
     userSnapshots: {},
   };
 }
@@ -59,7 +59,7 @@ function sanitizeDatabase(raw: unknown): AuthDatabase | null {
     : [];
 
   const ownerSnapshot =
-    normalizePersistedSnapshot(obj.ownerSnapshot) ?? createInitialSnapshot();
+    normalizePersistedSnapshot(obj.ownerSnapshot) ?? createCleanUserSnapshot();
 
   const userSnapshots: Record<string, ServerDeskSnapshot> = {};
   if (obj.userSnapshots && typeof obj.userSnapshots === 'object' && !Array.isArray(obj.userSnapshots)) {
