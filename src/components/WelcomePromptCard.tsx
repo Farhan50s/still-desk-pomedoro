@@ -86,7 +86,7 @@ export function WelcomePromptCard({
                 Try Interactive Demo
               </span>
               <span className="mt-0.5 block text-xs leading-snug text-[var(--text-secondary)]">
-                Preview all unlocked Lv. 8 tools and sample data temporarily.
+                Preview all unlocked Lv. 12 tools and sample data temporarily.
               </span>
             </span>
             <ChevronRight

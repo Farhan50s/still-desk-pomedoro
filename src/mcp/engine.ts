@@ -254,6 +254,11 @@ export function sanitizeDeskSyncPayload(
         rawDesk.unlockBadges && typeof rawDesk.unlockBadges === 'object'
           ? pruneExpiredUnlockBadges(rawDesk.unlockBadges as Record<string, string>)
           : pruneExpiredUnlockBadges(current.desk.unlockBadges),
+      ...(typeof rawDesk.totalXp === 'number' && Number.isFinite(rawDesk.totalXp)
+        ? { totalXp: Math.max(0, Math.floor(rawDesk.totalXp)) }
+        : typeof current.desk.totalXp === 'number'
+          ? { totalXp: current.desk.totalXp }
+          : {}),
     },
   };
 }

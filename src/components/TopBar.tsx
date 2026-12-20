@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
   User as UserIcon,
+  Search,
 } from 'lucide-react';
 import type { AppView, DeskTheme } from '../types/desk';
 import type { PublicUser } from '../server/types';
@@ -32,6 +33,8 @@ interface TopBarProps {
   soundActiveCount?: number;
   soundMuted?: boolean;
   onOpenSoundscape?: () => void;
+  commandPaletteUnlocked?: boolean;
+  onOpenCommandPalette?: () => void;
   breathingUnlocked: boolean;
   mcpUnlocked: boolean;
   onEnterZen: () => void;
@@ -83,6 +86,8 @@ export function TopBar({
   soundActiveCount = 0,
   soundMuted = false,
   onOpenSoundscape,
+  commandPaletteUnlocked = false,
+  onOpenCommandPalette,
   breathingUnlocked,
   mcpUnlocked,
   onEnterZen,
@@ -202,12 +207,8 @@ export function TopBar({
             type="button"
             data-testid="topbar-level-pill"
             onClick={onOpenJourney}
-            aria-label={`Level ${journeyProgress.currentLevel.level}, ${journeyProgress.currentLevel.title}. ${
-              journeyProgress.nextLevel
-                ? `${journeyProgress.pomodorosToNext} ${journeyProgress.pomodorosToNext === 1 ? 'pomodoro' : 'pomodoros'} to Level ${journeyProgress.nextLevel.level}.`
-                : 'All tools unlocked.'
-            } Open Your Quiet Journey.`}
-            title={`Level ${journeyProgress.currentLevel.level} · ${journeyProgress.currentLevel.title} — click to view Your Journey`}
+            aria-label={`Level ${journeyProgress.currentLevel.level}, ${journeyProgress.currentLevel.title}. ${journeyProgress.xpIntoLevel} of ${journeyProgress.xpRequiredForNext} XP toward Level ${journeyProgress.nextLevel.level}. Open Your Quiet Journey.`}
+            title={`Level ${journeyProgress.currentLevel.level} · ${journeyProgress.currentLevel.title} · ${journeyProgress.xpIntoLevel}/${journeyProgress.xpRequiredForNext} XP — click to view Your Journey`}
             className={`relative inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)]/75 pl-1 pr-2.5 sm:pl-1.5 sm:pr-3 text-[11px] sm:text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-focus)]/45 hover:bg-[var(--accent-focus-soft)]/70 whitespace-nowrap shrink-0 cursor-pointer ${
               levelPulseKey > 0 ? 'animate-level-pill-glow' : ''
             }`}
@@ -276,7 +277,7 @@ export function TopBar({
               }
               title={
                 demoMode
-                  ? `Soundscape — ${getFeatureUnlockTooltip('soundscape')}`
+                  ? `Soundscape drawer — ${getFeatureUnlockTooltip('soundDrawer')}`
                   : soundMuted
                     ? 'Soundscape (muted)'
                     : soundActiveCount > 0
@@ -295,6 +296,36 @@ export function TopBar({
                   aria-hidden="true"
                   className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent-focus)]"
                 />
+              )}
+            </button>
+          )}
+
+          {/* Minimalist Command Palette trigger (desktop + mobile) */}
+          {commandPaletteUnlocked && onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              data-testid="topbar-command-palette-btn"
+              aria-label={
+                demoMode
+                  ? `Open Command Palette. ${getFeatureUnlockTooltip('commandPalette')}`
+                  : 'Open Command Palette (Cmd+K or Ctrl+K)'
+              }
+              title={
+                demoMode
+                  ? `Command Palette — ${getFeatureUnlockTooltip('commandPalette')}`
+                  : 'Command Palette (⌘K / Ctrl+K)'
+              }
+              className="inline-flex h-9 w-9 lg:w-auto items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/55 lg:px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <kbd className="hidden lg:inline text-[10px] font-medium text-[var(--text-muted)]">
+                ⌘K
+              </kbd>
+              {demoMode && (
+                <span className="hidden xl:inline-flex">
+                  <DemoUnlockBadge feature="commandPalette" show compact />
+                </span>
               )}
             </button>
           )}
@@ -518,7 +549,7 @@ export function TopBar({
                       <span>Soundscape</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <DemoUnlockBadge feature="soundscape" show={demoMode} compact />
+                      <DemoUnlockBadge feature="soundDrawer" show={demoMode} compact />
                       {!soundMuted && soundActiveCount > 0 && (
                         <span className="text-[10px] font-medium text-[var(--accent-focus)] tabular-nums">
                           {soundActiveCount} on

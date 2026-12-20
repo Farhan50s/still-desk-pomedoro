@@ -8,6 +8,11 @@ import {
   type ChimeTone,
   type DeskSettings,
 } from '../types/desk';
+import {
+  getUnlockLevelForItem,
+  isItemUnlocked,
+  type JourneyProgress,
+} from '../utils/journey';
 
 import { NewFeatureTag } from './NewFeatureTag';
 import { DemoUnlockBadge } from './DemoUnlockBadge';
@@ -15,6 +20,7 @@ import { SoundscapeSettingsPanel } from './SoundscapeSettingsPanel';
 
 interface AmbientMixerProps {
   settings: DeskSettings;
+  journey?: JourneyProgress;
   onChangeAmbientVolume: (id: AmbientChannelId, volume: number) => void;
   onToggleAmbientMute: () => void;
   onResetAmbient: () => void;
@@ -28,6 +34,7 @@ interface AmbientMixerProps {
 
 export function AmbientMixer({
   settings,
+  journey,
   onChangeAmbientVolume,
   onToggleAmbientMute,
   onResetAmbient,
@@ -40,12 +47,15 @@ export function AmbientMixer({
 }: AmbientMixerProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const activeCount = Object.values(settings.ambientVolumes).filter(
-    (v) => v > 0.01,
+  const unlocked = (id: string) => (journey ? isItemUnlocked(journey, id) : true);
+
+  const activeCount = Object.entries(settings.ambientVolumes).filter(
+    ([id, v]) => v > 0.01 && unlocked(`sound:${id}`),
   ).length;
 
   const visibleIds = normalizeVisibleAmbientChannels(settings.visibleAmbientChannels);
   const visibleChannels = visibleIds
+    .filter((id) => unlocked(`sound:${id}`))
     .map((id) => AMBIENT_CHANNELS.find((ch) => ch.id === id))
     .filter((ch): ch is (typeof AMBIENT_CHANNELS)[number] => Boolean(ch));
 
@@ -122,13 +132,15 @@ export function AmbientMixer({
         <div className="mt-5 border-t border-[var(--border)] pt-4">
           <SoundscapeSettingsPanel
             settings={settings}
+            journey={journey}
+            demoMode={demoMode}
             onUpdateSettings={onUpdateSettings}
             idPrefix={idPrefix}
           />
         </div>
       ) : (
         <>
-          {/* 6 customizable procedural ambient sliders */}
+          {/* Customizable procedural ambient sliders (unlocked only on main desk) */}
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
             {visibleChannels.map((channel) => {
               const val = settings.ambientVolumes[channel.id] ?? 0;
@@ -178,16 +190,21 @@ export function AmbientMixer({
                 value={settings.chimeTone}
                 onChange={(e) => {
                   const tone = e.target.value as ChimeTone;
+                  if (!unlocked(`chime:${tone}`)) return;
                   onUpdateSettings({ chimeTone: tone });
                   onPreviewChime(tone);
                 }}
                 className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
               >
-                {CHIME_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
+                {CHIME_OPTIONS.map((opt) => {
+                  const isLocked = !unlocked(`chime:${opt.id}`);
+                  const reqLvl = getUnlockLevelForItem(`chime:${opt.id}`);
+                  return (
+                    <option key={opt.id} value={opt.id} disabled={isLocked}>
+                      {isLocked ? `${opt.label} (Lv. ${reqLvl})` : opt.label}
+                    </option>
+                  );
+                })}
               </select>
               <button
                 type="button"

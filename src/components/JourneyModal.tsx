@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {
   JOURNEY_LEVELS,
-  POMODOROS_PER_MASTER_LEVEL,
+  MAX_CORE_LEVEL,
   computeOverallJourneyPct,
   getMilestoneMessage,
   getUnlockAvailabilityText,
@@ -131,9 +131,7 @@ export function JourneyModal({
   if (mode === 'celebration' && celebratedLevel) {
     const ongoing = isOngoingLevel(celebratedLevel.level);
     const FeatureIcon = ongoing ? Sparkles : getLevelFeatureIcon(celebratedLevel);
-    const nextDef = ongoing
-      ? progress.nextLevel
-      : JOURNEY_LEVELS.find((l) => l.level === celebratedLevel.level + 1) ?? null;
+    const nextDef = progress.nextLevel;
     const prevLevel = Math.max(1, celebratedLevel.level - 1);
     const startPct = ongoing ? 0 : computeOverallJourneyPct(prevLevel);
     const targetPct = ongoing ? 100 : computeOverallJourneyPct(celebratedLevel.level);
@@ -558,13 +556,13 @@ export function JourneyModal({
             Level {progress.currentLevel.level} · {progress.currentLevel.title}
           </span>
           <span className="text-[var(--text-secondary)]">
-            {progress.completedPomodoros} {progress.completedPomodoros === 1 ? 'pomodoro' : 'pomodoros'} completed
+            {progress.xp} XP · {progress.xpToNext} XP to Lv. {progress.nextLevel.level}
           </span>
         </div>
 
         {/* Level roadmap */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2.5">
-          {progress.isOngoing && progress.nextLevel && (
+          {progress.isOngoing && (
             <div
               data-testid="roadmap-ongoing-card"
               className="rounded-2xl border border-[var(--accent-focus)]/40 bg-[var(--accent-focus-soft)]/55 p-4 space-y-2.5"
@@ -573,10 +571,10 @@ export function JourneyModal({
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-focus)]">
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>All core tools unlocked · Ongoing journey</span>
+                    <span>All core unlocks open · Uncapped journey</span>
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    Your level keeps growing calmly every {POMODOROS_PER_MASTER_LEVEL} completed pomodoros.
+                    Keep leveling up indefinitely — each new milestone gently asks for slightly more XP than the last.
                   </p>
                 </div>
                 <span className="shrink-0 text-xs font-semibold text-[var(--text-primary)] tabular-nums">
@@ -589,7 +587,7 @@ export function JourneyModal({
                     Next: Level {progress.nextLevel.level} · {progress.nextLevel.title}
                   </span>
                   <span>
-                    {progress.pomodorosToNext} {progress.pomodorosToNext === 1 ? 'pomodoro' : 'pomodoros'} left
+                    {progress.xpIntoLevel} / {progress.xpRequiredForNext} XP
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]/60">
@@ -604,9 +602,10 @@ export function JourneyModal({
 
           {JOURNEY_LEVELS.map((level) => {
             const unlocked =
-              unlockAllOverride || progress.completedPomodoros >= level.requiredPomodoros;
+              unlockAllOverride || progress.currentLevel.level >= level.level;
             const isCurrent = progress.currentLevel.level === level.level && !unlockAllOverride;
             const hasNew = level.unlocks.some((feat) => newFeatures?.has(feat));
+            const hasRegistryGifts = level.registryItems.length > 0 && level.level <= MAX_CORE_LEVEL;
             return (
               <div
                 key={level.level}
@@ -639,14 +638,29 @@ export function JourneyModal({
                       {hasNew && <NewFeatureTag compact />}
                     </div>
                     <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                      {level.requiredPomodoros === 0
-                        ? 'Start'
-                        : `${level.requiredPomodoros} ${level.requiredPomodoros === 1 ? 'pomodoro' : 'pomodoros'}`}
+                      {level.xpRequired === 0 ? 'Start' : `${level.xpRequired} XP`}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
                     {level.unlockSummary}
                   </p>
+                  {hasRegistryGifts && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {level.registryItems.slice(0, 6).map((item) => (
+                        <span
+                          key={item.id}
+                          className="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)]/75 px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
+                        >
+                          {item.label}
+                        </span>
+                      ))}
+                      {level.registryItems.length > 6 && (
+                        <span className="rounded-full px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                          +{level.registryItems.length - 6} more
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );

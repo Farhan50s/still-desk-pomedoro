@@ -29,7 +29,13 @@ import {
   getPrimaryActionLabel,
   isBreakMode,
 } from '../utils/timer';
+import {
+  getUnlockLevelForItem,
+  isItemUnlocked,
+  type JourneyProgress,
+} from '../utils/journey';
 import { SoundscapeSettingsPanel } from './SoundscapeSettingsPanel';
+import { RegistryLevelPill } from './DemoUnlockBadge';
 
 interface ZenOverlayProps {
   mode: TimerMode;
@@ -41,6 +47,8 @@ interface ZenOverlayProps {
   ambientMuted: boolean;
   ambientVolumes: Record<AmbientChannelId, number>;
   settings: DeskSettings;
+  journey?: JourneyProgress;
+  demoMode?: boolean;
   soundscapeUnlocked?: boolean;
   onToggleRun: () => void;
   onSkip: () => void;
@@ -63,6 +71,8 @@ export function ZenOverlay({
   ambientMuted,
   ambientVolumes,
   settings,
+  journey,
+  demoMode = false,
   soundscapeUnlocked = true,
   onToggleRun,
   onSkip,
@@ -99,12 +109,16 @@ export function ZenOverlay({
     };
   }, [mixerOpen]);
 
+  const unlocked = (id: string) => (journey ? isItemUnlocked(journey, id) : true);
   const backdrop =
     ZEN_BACKDROPS.find((b) => b.id === backdropId) ?? ZEN_BACKDROPS[0];
   const progress = calculateProgress(remainingSeconds, totalSeconds);
   const hasPhoto = Boolean(backdrop.src);
-  const activeChannelCount = Object.values(ambientVolumes).filter((v) => v > 0.01).length;
+  const activeChannelCount = Object.entries(ambientVolumes).filter(
+    ([id, v]) => v > 0.01 && unlocked(`sound:${id}`),
+  ).length;
   const visibleChannels = normalizeVisibleAmbientChannels(settings.visibleAmbientChannels)
+    .filter((id) => unlocked(`sound:${id}`))
     .map((id) => AMBIENT_CHANNELS.find((ch) => ch.id === id))
     .filter((ch): ch is (typeof AMBIENT_CHANNELS)[number] => Boolean(ch));
 
@@ -269,6 +283,8 @@ export function ZenOverlay({
                     <div className="mt-3">
                       <SoundscapeSettingsPanel
                         settings={settings}
+                        journey={journey}
+                        demoMode={demoMode}
                         onUpdateSettings={onUpdateSettings}
                         variant={hasPhoto ? 'glass' : 'surface'}
                         idPrefix="zen-"
@@ -502,24 +518,43 @@ export function ZenOverlay({
 
       {/* Bottom backdrop switcher */}
       <div className="relative z-10 flex flex-wrap items-center justify-center gap-2">
-        {ZEN_BACKDROPS.map((bg) => (
-          <button
-            key={bg.id}
-            type="button"
-            onClick={() => onChangeBackdrop(bg.id)}
-            className={`rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-              backdropId === bg.id
-                ? hasPhoto
-                  ? 'bg-white/25 text-white backdrop-blur-sm'
-                  : 'bg-[var(--accent-focus-soft)] text-[var(--accent-focus)]'
-                : hasPhoto
-                  ? 'text-white/70 hover:text-white hover:bg-white/10'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {bg.label}
-          </button>
-        ))}
+        {ZEN_BACKDROPS.map((bg) => {
+          const bgId = `backdrop:${bg.id}`;
+          const isLocked = !unlocked(bgId);
+          const reqLvl = getUnlockLevelForItem(bgId);
+          return (
+            <button
+              key={bg.id}
+              type="button"
+              disabled={isLocked}
+              title={isLocked ? `Unlocks at Lv. ${reqLvl}` : bg.label}
+              onClick={() => {
+                if (!isLocked) onChangeBackdrop(bg.id);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
+                isLocked
+                  ? hasPhoto
+                    ? 'text-white/40 opacity-70 cursor-not-allowed'
+                    : 'text-[var(--text-muted)] opacity-65 cursor-not-allowed'
+                  : backdropId === bg.id
+                    ? hasPhoto
+                      ? 'bg-white/25 text-white backdrop-blur-sm cursor-pointer'
+                      : 'bg-[var(--accent-focus-soft)] text-[var(--accent-focus)] cursor-pointer'
+                    : hasPhoto
+                      ? 'text-white/70 hover:text-white hover:bg-white/10 cursor-pointer'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer'
+              }`}
+            >
+              <span>{bg.label}</span>
+              <RegistryLevelPill
+                registryId={bgId}
+                locked={isLocked}
+                demoMode={demoMode}
+                glass={hasPhoto}
+              />
+            </button>
+          );
+        })}
       </div>
     </div>
   );

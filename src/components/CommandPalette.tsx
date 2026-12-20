@@ -34,6 +34,8 @@ export interface CommandPaletteProps {
   zenUnlocked: boolean;
   soundscapeUnlocked: boolean;
   breathingUnlocked: boolean;
+  paperThemeUnlocked?: boolean;
+  darkThemeUnlocked?: boolean;
   tasks: Task[];
   activeTaskId: string | null;
   onToggleRun: () => void;
@@ -73,6 +75,8 @@ export function CommandPalette({
   zenUnlocked,
   soundscapeUnlocked,
   breathingUnlocked,
+  paperThemeUnlocked = true,
+  darkThemeUnlocked = true,
   tasks,
   activeTaskId,
   onToggleRun,
@@ -253,18 +257,18 @@ export function CommandPalette({
       });
     }
 
-    // Appearance themes
-    items.push(
-      {
-        id: 'theme-light',
-        group: 'Appearance',
-        label: 'Theme: Light Mist',
-        hint: theme === 'light' ? 'Active' : undefined,
-        keywords: 'theme light mist bright',
-        Icon: Sun,
-        run: () => onSetTheme('light'),
-      },
-      {
+    // Appearance themes (unlocked only)
+    items.push({
+      id: 'theme-light',
+      group: 'Appearance',
+      label: 'Theme: Light Mist',
+      hint: theme === 'light' ? 'Active' : undefined,
+      keywords: 'theme light mist bright',
+      Icon: Sun,
+      run: () => onSetTheme('light'),
+    });
+    if (paperThemeUnlocked) {
+      items.push({
         id: 'theme-paper',
         group: 'Appearance',
         label: 'Theme: Warm Paper',
@@ -272,8 +276,10 @@ export function CommandPalette({
         keywords: 'theme paper warm sepia cream reading',
         Icon: BookOpen,
         run: () => onSetTheme('paper'),
-      },
-      {
+      });
+    }
+    if (darkThemeUnlocked) {
+      items.push({
         id: 'theme-dark',
         group: 'Appearance',
         label: 'Theme: Evening Pine',
@@ -281,8 +287,8 @@ export function CommandPalette({
         keywords: 'theme dark night evening pine',
         Icon: Moon,
         run: () => onSetTheme('dark'),
-      },
-    );
+      });
+    }
 
     // Quick task switch (open tasks only)
     const openTasks = tasks.filter((t) => !t.completed).slice(0, 5);
@@ -312,6 +318,8 @@ export function CommandPalette({
     zenUnlocked,
     soundscapeUnlocked,
     breathingUnlocked,
+    paperThemeUnlocked,
+    darkThemeUnlocked,
     tasks,
     activeTaskId,
     onToggleRun,

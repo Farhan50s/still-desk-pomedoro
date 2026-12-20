@@ -64,6 +64,9 @@ export function loadDeskData(): DeskData {
         parsed.unlockBadges && typeof parsed.unlockBadges === 'object'
           ? parsed.unlockBadges
           : {},
+      ...(typeof parsed.totalXp === 'number' && Number.isFinite(parsed.totalXp)
+        ? { totalXp: Math.max(0, Math.floor(parsed.totalXp)) }
+        : {}),
     };
   } catch {
     return createEmptyDeskData();

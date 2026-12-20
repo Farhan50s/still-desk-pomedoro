@@ -260,6 +260,7 @@ export function createSeedData(): DeskData {
       ...DEFAULT_SETTINGS,
       ambientVolumes: { ...DEFAULT_SETTINGS.ambientVolumes },
       visibleAmbientChannels: [...(DEFAULT_SETTINGS.visibleAmbientChannels ?? [])],
+      zenBackdrop: 'morning',
       unlockAllFeatures: true,
     },
     tasks,
@@ -292,5 +293,6 @@ export function createEmptyDeskData(preserveSettings = DEFAULT_SETTINGS): DeskDa
     scratchpad: [],
     tags: [],
     unlockBadges: {},
+    totalXp: 0,
   };
 }

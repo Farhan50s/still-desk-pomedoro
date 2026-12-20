@@ -27,9 +27,12 @@ import {
   resolveModeTransition,
 } from './utils/timer';
 import {
+  XP_PER_POMODORO,
   computeJourneyProgress,
+  countCompletedFocusPomodoros,
   getActiveNewFeaturesSet,
   isFeatureUnlocked,
+  isItemUnlocked,
   pruneExpiredUnlockBadges,
   recordLevelUnlockBadges,
   resolveActiveTheme,
@@ -617,18 +620,24 @@ export default function App() {
   const streaks = useMemo(() => computeStreaks(desk.sessions), [desk.sessions]);
   const todayStats = useMemo(() => computeTodayStats(desk.sessions), [desk.sessions]);
 
-  // Progressive unlocking journey
+  // Progressive unlocking journey (uncapped XP + centralized registry)
   const journey = useMemo(
-    () => computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)),
-    [desk.sessions, desk.settings.unlockAllFeatures],
+    () =>
+      computeJourneyProgress(
+        desk.sessions,
+        Boolean(desk.settings.unlockAllFeatures),
+        desk.totalXp,
+      ),
+    [desk.sessions, desk.settings.unlockAllFeatures, desk.totalXp],
   );
   const rawLevelProgress = useMemo(
-    () => computeJourneyProgress(desk.sessions, false),
-    [desk.sessions],
+    () => computeJourneyProgress(desk.sessions, false, desk.totalXp),
+    [desk.sessions, desk.totalXp],
   );
 
   const tasksUnlocked = isFeatureUnlocked(journey, 'tasks');
   const soundscapeUnlocked = isFeatureUnlocked(journey, 'soundscape');
+  const soundDrawerUnlocked = isFeatureUnlocked(journey, 'soundDrawer');
   const zenUnlocked = isFeatureUnlocked(journey, 'zen');
   const scratchpadUnlocked = isFeatureUnlocked(journey, 'scratchpad');
   const miniTimerUnlocked = isFeatureUnlocked(journey, 'miniTimer');
@@ -636,8 +645,11 @@ export default function App() {
   const tagsUnlocked = isFeatureUnlocked(journey, 'tags');
   const notesUnlocked = isFeatureUnlocked(journey, 'notes');
   const insightsUnlocked = isFeatureUnlocked(journey, 'insights');
+  const commandPaletteUnlocked = isFeatureUnlocked(journey, 'commandPalette');
   const breathingUnlocked = isFeatureUnlocked(journey, 'breathing');
   const mcpUnlocked = isFeatureUnlocked(journey, 'mcp');
+  const paperThemeUnlocked = isItemUnlocked(journey, 'theme:paper');
+  const darkThemeUnlocked = isItemUnlocked(journey, 'theme:dark');
 
   const unlockedViewsList = useMemo<AppView[]>(() => {
     const list: AppView[] = ['focus'];
@@ -733,20 +745,20 @@ export default function App() {
     if (!action) return;
     shortcutHandledRef.current = true;
     if (action === 'tasks') {
-      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)), 'tasks')) {
+      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures), desk.totalXp), 'tasks')) {
         setActiveView('tasks');
       } else {
         setJourneyModal({ mode: 'roadmap' });
         notify('Complete 1 pomodoro to unlock Tasks, or unlock all in Your Journey.');
       }
     } else if (action === 'flowtime') {
-      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures)), 'flowtime')) {
+      if (isFeatureUnlocked(computeJourneyProgress(desk.sessions, Boolean(desk.settings.unlockAllFeatures), desk.totalXp), 'flowtime')) {
         setMode('flowtime');
         setElapsedSeconds(0);
         setActiveView('focus');
       } else {
         setJourneyModal({ mode: 'roadmap' });
-        notify('Flowtime unlocks at Level 5, or unlock all in Your Journey.');
+        notify('Flowtime unlocks at Level 6, or unlock all in Your Journey.');
       }
     } else if (action === 'focus') {
       setMode('focus');
@@ -754,7 +766,7 @@ export default function App() {
     }
     const cleanUrl = `${window.location.pathname}${window.location.hash}`;
     window.history.replaceState({}, '', cleanUrl);
-  }, [desk.sessions, desk.settings.unlockAllFeatures, notify]);
+  }, [desk.sessions, desk.settings.unlockAllFeatures, desk.totalXp, notify]);
 
   // Keep Floating Mini Timer synchronized on every tick/mode/task change
   useEffect(() => {
@@ -817,17 +829,24 @@ export default function App() {
           reflection: '',
         };
         pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
-        setDesk((prev) => ({
-          ...prev,
-          sessions: [newSession, ...prev.sessions],
-          tasks: prev.activeTaskId
-            ? prev.tasks.map((t) =>
-                t.id === prev.activeTaskId
-                  ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
-                  : t,
-              )
-            : prev.tasks,
-        }));
+        setDesk((prev) => {
+          const nextSessions = [newSession, ...prev.sessions];
+          return {
+            ...prev,
+            sessions: nextSessions,
+            totalXp: Math.max(
+              prev.totalXp ?? 0,
+              countCompletedFocusPomodoros(nextSessions) * XP_PER_POMODORO,
+            ),
+            tasks: prev.activeTaskId
+              ? prev.tasks.map((t) =>
+                  t.id === prev.activeTaskId
+                    ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
+                    : t,
+                )
+              : prev.tasks,
+          };
+        });
         setPendingReflectionSessionId(newSessionId);
         setReflectionDraft('');
         notify(`Logged ${loggedMinutes}m pomodoro.`);
@@ -1042,17 +1061,24 @@ export default function App() {
     };
 
     pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
-    setDesk((prev) => ({
-      ...prev,
-      sessions: [newSession, ...prev.sessions],
-      tasks: prev.activeTaskId
-        ? prev.tasks.map((t) =>
-            t.id === prev.activeTaskId
-              ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
-              : t,
-          )
-        : prev.tasks,
-    }));
+    setDesk((prev) => {
+      const nextSessions = [newSession, ...prev.sessions];
+      return {
+        ...prev,
+        sessions: nextSessions,
+        totalXp: Math.max(
+          prev.totalXp ?? 0,
+          countCompletedFocusPomodoros(nextSessions) * XP_PER_POMODORO,
+        ),
+        tasks: prev.activeTaskId
+          ? prev.tasks.map((t) =>
+              t.id === prev.activeTaskId
+                ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
+                : t,
+            )
+          : prev.tasks,
+      };
+    });
 
     if (desk.settings.chimeEnabled) {
       calmAudio.playChime(desk.settings.chimeTone, desk.settings.chimeVolume, 'end');
@@ -1132,14 +1158,21 @@ export default function App() {
   }, [handleToggleRun, handleReset]);
 
   const handleCycleTheme = useCallback(() => {
+    const unlockedThemes: DeskTheme[] = ['light'];
+    if (paperThemeUnlocked) unlockedThemes.push('paper');
+    if (darkThemeUnlocked) unlockedThemes.push('dark');
+    if (unlockedThemes.length <= 1) {
+      notify('Warm Paper unlocks at Level 5, and Evening Pine at Level 11.');
+      return;
+    }
     const current = resolveActiveTheme(desk.settings);
-    const next: DeskTheme =
-      current === 'light' ? 'paper' : current === 'paper' ? 'dark' : 'light';
+    const currentIndex = unlockedThemes.indexOf(current);
+    const next = unlockedThemes[(currentIndex + 1) % unlockedThemes.length];
     setDesk((prev) => ({
       ...prev,
       settings: { ...prev.settings, theme: next, darkMode: next === 'dark' },
     }));
-  }, [desk.settings]);
+  }, [desk.settings, paperThemeUnlocked, darkThemeUnlocked, notify]);
 
   const handleSkip = useCallback(() => {
     clearActiveTimerInterval();
@@ -1278,15 +1311,22 @@ export default function App() {
         reflection: '',
       };
       pendingLevelCheckRef.current = rawLevelProgress.currentLevel.level;
-      setDesk((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((t) =>
-          t.id === id
-            ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
-            : t,
-        ),
-        sessions: [newSession, ...prev.sessions],
-      }));
+      setDesk((prev) => {
+        const nextSessions = [newSession, ...prev.sessions];
+        return {
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === id
+              ? { ...t, completedPomodoros: t.completedPomodoros + 1 }
+              : t,
+          ),
+          sessions: nextSessions,
+          totalXp: Math.max(
+            prev.totalXp ?? 0,
+            countCompletedFocusPomodoros(nextSessions) * XP_PER_POMODORO,
+          ),
+        };
+      });
       notify(`Logged 1 pomodoro for "${target.title}".`);
     },
     [desk.tasks, desk.settings.focusMinutes, notify, rawLevelProgress.currentLevel.level],
@@ -1545,7 +1585,17 @@ export default function App() {
         category: entry.category,
         reflection: entry.reflection,
       };
-      setDesk((prev) => ({ ...prev, sessions: [session, ...prev.sessions] }));
+      setDesk((prev) => {
+        const nextSessions = [session, ...prev.sessions];
+        return {
+          ...prev,
+          sessions: nextSessions,
+          totalXp: Math.max(
+            prev.totalXp ?? 0,
+            countCompletedFocusPomodoros(nextSessions) * XP_PER_POMODORO,
+          ),
+        };
+      });
       notify('Pomodoro added to your log.');
     },
     [notify],
@@ -1861,10 +1911,20 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      // Quick command palette: Cmd/Ctrl + K (works anywhere)
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      // Quick command palette: Cmd/Ctrl + K (capture phase prevents browser URL bar hijack)
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'k' || e.code === 'KeyK')
+      ) {
         e.preventDefault();
-        setPaletteOpen((v) => !v);
+        e.stopPropagation();
+        if (commandPaletteUnlocked) {
+          setPaletteOpen((v) => !v);
+        } else {
+          notify('Command Palette unlocks at Level 10 (or in Demo / Unlock All).');
+        }
         return;
       }
 
@@ -1900,8 +1960,8 @@ export default function App() {
         setZenOpen((v) => !v);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [
     paletteOpen,
     journeyModal,
@@ -1912,6 +1972,7 @@ export default function App() {
     zenOpen,
     mode,
     soundscapeUnlocked,
+    commandPaletteUnlocked,
     zenUnlocked,
     handleToggleRun,
     handleReset,
@@ -1919,6 +1980,7 @@ export default function App() {
     handleSelectMode,
     handleUpdateSettings,
     desk.settings.ambientMuted,
+    notify,
   ]);
 
   const goalPct = Math.min(
@@ -1943,10 +2005,12 @@ export default function App() {
         newFeatures={newFeatures}
         onChangeView={setActiveView}
         zenUnlocked={zenUnlocked}
-        soundscapeUnlocked={soundscapeUnlocked}
+        soundscapeUnlocked={soundDrawerUnlocked}
         soundActiveCount={activeSoundCount}
         soundMuted={desk.settings.ambientMuted}
         onOpenSoundscape={() => setSoundDrawerOpen(true)}
+        commandPaletteUnlocked={commandPaletteUnlocked}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
         breathingUnlocked={breathingUnlocked}
         mcpUnlocked={mcpUnlocked}
         onEnterZen={() => setZenOpen(true)}
@@ -2120,6 +2184,7 @@ export default function App() {
                   >
                     <AmbientMixer
                       settings={desk.settings}
+                      journey={journey}
                       isNew={newFeatures.has('soundscape')}
                       demoMode={demoMode}
                       onChangeAmbientVolume={handleChangeAmbientVolume}
@@ -2298,6 +2363,8 @@ export default function App() {
           open={soundDrawerOpen}
           onOpenChange={setSoundDrawerOpen}
           settings={desk.settings}
+          journey={journey}
+          demoMode={demoMode}
           onChangeAmbientVolume={handleChangeAmbientVolume}
           onToggleAmbientMute={() =>
             handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
@@ -2394,6 +2461,8 @@ export default function App() {
         <SettingsModal
           initialTab={settingsTab}
           settings={desk.settings}
+          journey={journey}
+          demoMode={demoMode}
           user={user}
           revealedMcpToken={revealedMcpToken}
           lastAgentAction={lastAgentAction}
@@ -2467,6 +2536,8 @@ export default function App() {
           ambientMuted={desk.settings.ambientMuted}
           ambientVolumes={desk.settings.ambientVolumes}
           settings={desk.settings}
+          journey={journey}
+          demoMode={demoMode}
           soundscapeUnlocked={soundscapeUnlocked}
           onToggleRun={handleToggleRun}
           onSkip={handleSkip}
@@ -2494,6 +2565,8 @@ export default function App() {
         zenUnlocked={zenUnlocked}
         soundscapeUnlocked={soundscapeUnlocked}
         breathingUnlocked={breathingUnlocked}
+        paperThemeUnlocked={paperThemeUnlocked}
+        darkThemeUnlocked={darkThemeUnlocked}
         tasks={desk.tasks}
         activeTaskId={desk.activeTaskId}
         onToggleRun={handleToggleRun}

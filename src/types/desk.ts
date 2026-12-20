@@ -185,6 +185,8 @@ export interface DeskData {
   tags?: DeskTag[];
   /** ISO timestamps for newly unlocked features (shown with a soft "New" badge for 24 hours). */
   unlockBadges?: Record<string, string>;
+  /** Total cumulative Quiet Journey XP (level & unlocks are derived dynamically from this). */
+  totalXp?: number;
 }
 
 export const AMBIENT_CATEGORIES: Array<{
@@ -227,9 +229,9 @@ export const VISIBLE_AMBIENT_COUNT = 6;
 export const DEFAULT_VISIBLE_AMBIENT_CHANNELS: AmbientChannelId[] = [
   'rain',
   'fireplace',
-  'cafe',
   'wind',
   'brown',
+  'cafe',
   'binaural',
 ];
 
@@ -425,6 +427,6 @@ export const DEFAULT_SETTINGS: DeskSettings = {
   wakeLockEnabled: false,
   darkMode: false,
   theme: 'light',
-  zenBackdrop: 'morning',
+  zenBackdrop: 'minimal',
   unlockAllFeatures: false,
 };

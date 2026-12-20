@@ -25,9 +25,15 @@ import {
 } from '../types/desk';
 import type { PublicUser } from '../server/types';
 import { requestNotificationPermission } from '../utils/browserEffects';
-import { resolveActiveTheme } from '../utils/journey';
+import {
+  getUnlockLevelForItem,
+  isItemUnlocked,
+  resolveActiveTheme,
+  type JourneyProgress,
+} from '../utils/journey';
 import { clampMinutes } from '../utils/timer';
 import { PWAInstallButton } from './PWAInstallButton';
+import { RegistryLevelPill } from './DemoUnlockBadge';
 
 export type SettingsTab = 'timer' | 'sound' | 'appearance' | 'mcp' | 'shortcuts' | 'data';
 
@@ -48,6 +54,8 @@ interface McpInfoResponse {
 interface SettingsModalProps {
   initialTab?: SettingsTab;
   settings: DeskSettings;
+  journey?: JourneyProgress;
+  demoMode?: boolean;
   user: PublicUser | null;
   revealedMcpToken: string | null;
   lastAgentAction?: { tool: string; summary: string; at: string } | null;
@@ -67,6 +75,7 @@ interface SettingsModalProps {
 }
 
 const SHORTCUTS = [
+  { keys: '⌘K / Ctrl+K', label: 'Open quick command palette' },
   { keys: 'Space', label: 'Start or pause timer' },
   { keys: 'R', label: 'Reset current pomodoro' },
   { keys: 'S', label: 'Skip to next phase' },
@@ -79,6 +88,8 @@ const SHORTCUTS = [
 export function SettingsModal({
   initialTab = 'timer',
   settings,
+  journey,
+  demoMode = false,
   user,
   revealedMcpToken,
   lastAgentAction,
@@ -188,6 +199,7 @@ export function SettingsModal({
   const recentAction = lastAgentAction ?? mcpInfo?.lastAgentAction ?? null;
   const activeHint = user?.mcpTokenHint ?? mcpInfo?.mcpTokenHint ?? 'sd_mcp_••••';
   const activeTheme: DeskTheme = resolveActiveTheme(settings);
+  const unlocked = (id: string) => (journey ? isItemUnlocked(journey, id) : true);
 
   return (
     <div
@@ -444,24 +456,37 @@ export function SettingsModal({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {CHIME_OPTIONS.map((opt) => {
+                  const chimeId = `chime:${opt.id}`;
+                  const isLocked = !unlocked(chimeId);
+                  const reqLvl = getUnlockLevelForItem(chimeId);
                   const selected = settings.chimeTone === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      disabled={isLocked}
+                      title={isLocked ? `Unlocks at Lv. ${reqLvl}` : opt.hint}
                       onClick={() => {
+                        if (isLocked) return;
                         onUpdateSettings({ chimeTone: opt.id });
                         onPreviewChime(opt.id);
                       }}
-                      className={`flex items-center justify-between rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)]'
-                          : 'border-[var(--border)] hover:bg-[var(--surface-subtle)]'
+                      className={`flex items-center justify-between gap-2 rounded-2xl border p-3.5 text-left transition-colors ${
+                        isLocked
+                          ? 'border-[var(--border)]/70 bg-[var(--surface-subtle)]/35 opacity-60 cursor-not-allowed'
+                          : selected
+                            ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)] cursor-pointer'
+                            : 'border-[var(--border)] hover:bg-[var(--surface-subtle)] cursor-pointer'
                       }`}
                     >
-                      <div>
-                        <div className="text-sm font-medium text-[var(--text-primary)]">
-                          {opt.label}
+                      <div className="min-w-0">
+                        <div className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+                          <span>{opt.label}</span>
+                          <RegistryLevelPill
+                            registryId={chimeId}
+                            locked={isLocked}
+                            demoMode={demoMode}
+                          />
                         </div>
                         <div className="text-xs text-[var(--text-secondary)]">
                           {opt.hint}
@@ -553,27 +578,40 @@ export function SettingsModal({
                       },
                     ]
                   ).map(({ id, label, hint, Icon }) => {
+                    const themeId = `theme:${id}`;
+                    const isLocked = !unlocked(themeId);
+                    const reqLvl = getUnlockLevelForItem(themeId);
                     const selected = activeTheme === id;
                     return (
                       <button
                         key={id}
                         type="button"
-                        onClick={() =>
+                        disabled={isLocked}
+                        title={isLocked ? `Unlocks at Lv. ${reqLvl}` : hint}
+                        onClick={() => {
+                          if (isLocked) return;
                           onUpdateSettings({
                             theme: id,
                             darkMode: id === 'dark',
-                          })
-                        }
-                        className={`flex items-center gap-3 rounded-2xl border p-3.5 cursor-pointer transition-colors ${
-                          selected
-                            ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)]'
-                            : 'border-[var(--border)] hover:bg-[var(--surface-subtle)]'
+                          });
+                        }}
+                        className={`flex items-center gap-3 rounded-2xl border p-3.5 transition-colors ${
+                          isLocked
+                            ? 'border-[var(--border)]/70 bg-[var(--surface-subtle)]/35 opacity-60 cursor-not-allowed'
+                            : selected
+                              ? 'border-[var(--accent-focus)] bg-[var(--accent-focus-soft)] cursor-pointer'
+                              : 'border-[var(--border)] hover:bg-[var(--surface-subtle)] cursor-pointer'
                         }`}
                       >
                         <Icon className="h-4 w-4 shrink-0 text-[var(--accent-focus)]" />
-                        <div className="text-left min-w-0">
-                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            {label}
+                        <div className="text-left min-w-0 flex-1">
+                          <div className="inline-flex flex-wrap items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+                            <span className="truncate">{label}</span>
+                            <RegistryLevelPill
+                              registryId={themeId}
+                              locked={isLocked}
+                              demoMode={demoMode}
+                            />
                           </div>
                           <div className="text-xs text-[var(--text-secondary)] truncate">
                             {hint}
@@ -591,16 +629,25 @@ export function SettingsModal({
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   {ZEN_BACKDROPS.map((bg) => {
+                    const bgId = `backdrop:${bg.id}`;
+                    const isLocked = !unlocked(bgId);
+                    const reqLvl = getUnlockLevelForItem(bgId);
                     const selected = settings.zenBackdrop === bg.id;
                     return (
                       <button
                         key={bg.id}
                         type="button"
-                        onClick={() => onUpdateSettings({ zenBackdrop: bg.id })}
-                        className={`group overflow-hidden rounded-2xl border text-left transition-colors cursor-pointer ${
-                          selected
-                            ? 'border-[var(--accent-focus)] ring-1 ring-[var(--accent-focus)]'
-                            : 'border-[var(--border)]'
+                        disabled={isLocked}
+                        title={isLocked ? `Unlocks at Lv. ${reqLvl}` : bg.label}
+                        onClick={() => {
+                          if (!isLocked) onUpdateSettings({ zenBackdrop: bg.id });
+                        }}
+                        className={`group overflow-hidden rounded-2xl border text-left transition-colors ${
+                          isLocked
+                            ? 'border-[var(--border)]/70 opacity-60 cursor-not-allowed'
+                            : selected
+                              ? 'border-[var(--accent-focus)] ring-1 ring-[var(--accent-focus)] cursor-pointer'
+                              : 'border-[var(--border)] cursor-pointer'
                         }`}
                       >
                         <div className="relative h-24 w-full bg-[var(--surface-subtle)] overflow-hidden">
@@ -609,7 +656,9 @@ export function SettingsModal({
                               src={bg.src}
                               alt={bg.label}
                               referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              className={`h-full w-full object-cover transition-transform duration-300 ${
+                                isLocked ? 'grayscale-[35%]' : 'group-hover:scale-105'
+                              }`}
                             />
                           ) : (
                             <div
@@ -621,8 +670,13 @@ export function SettingsModal({
                             />
                           )}
                         </div>
-                        <div className="px-3 py-2 text-xs font-medium text-[var(--text-primary)]">
-                          {bg.label}
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--text-primary)]">
+                          <span className="truncate">{bg.label}</span>
+                          <RegistryLevelPill
+                            registryId={bgId}
+                            locked={isLocked}
+                            demoMode={demoMode}
+                          />
                         </div>
                       </button>
                     );

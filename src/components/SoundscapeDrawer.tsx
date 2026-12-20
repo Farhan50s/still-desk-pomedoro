@@ -1,11 +1,14 @@
 import { X } from 'lucide-react';
 import type { AmbientChannelId, ChimeTone, DeskSettings } from '../types/desk';
+import type { JourneyProgress } from '../utils/journey';
 import { AmbientMixer } from './AmbientMixer';
 
 interface SoundscapeDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   settings: DeskSettings;
+  journey?: JourneyProgress;
+  demoMode?: boolean;
   onChangeAmbientVolume: (id: AmbientChannelId, volume: number) => void;
   onToggleAmbientMute: () => void;
   onResetAmbient: () => void;
@@ -17,6 +20,8 @@ export function SoundscapeDrawer({
   open,
   onOpenChange,
   settings,
+  journey,
+  demoMode = false,
   onChangeAmbientVolume,
   onToggleAmbientMute,
   onResetAmbient,
@@ -58,6 +63,8 @@ export function SoundscapeDrawer({
           idPrefix="drawer-"
           hideTitle
           settings={settings}
+          journey={journey}
+          demoMode={demoMode}
           onChangeAmbientVolume={onChangeAmbientVolume}
           onToggleAmbientMute={onToggleAmbientMute}
           onResetAmbient={onResetAmbient}

@@ -305,24 +305,31 @@ test('welcome prompt choice and Level 5+ guest backup nudge behave predictably',
 });
 
 test('getFeatureUnlockLevel and getFeatureUnlockTooltip map features to exact Journey levels', () => {
+  assert.equal(getFeatureUnlockLevel('timer')?.level, 1);
+  assert.equal(getFeatureUnlockLevel('scratchpad')?.level, 1);
+  assert.equal(getFeatureUnlockLevel('soundscape')?.level, 1);
   assert.equal(getFeatureUnlockLevel('tasks')?.level, 2);
-  assert.equal(getFeatureUnlockLevel('soundscape')?.level, 3);
-  assert.equal(getFeatureUnlockLevel('zen')?.level, 3);
-  assert.equal(getFeatureUnlockLevel('scratchpad')?.level, 4);
-  assert.equal(getFeatureUnlockLevel('miniTimer')?.level, 4);
-  assert.equal(getFeatureUnlockLevel('flowtime')?.level, 5);
-  assert.equal(getFeatureUnlockLevel('tags')?.level, 5);
-  assert.equal(getFeatureUnlockLevel('notes')?.level, 6);
-  assert.equal(getFeatureUnlockLevel('insights')?.level, 7);
-  assert.equal(getFeatureUnlockLevel('breathing')?.level, 8);
-  assert.equal(getFeatureUnlockLevel('mcp')?.level, 8);
+  assert.equal(getFeatureUnlockLevel('soundDrawer')?.level, 3);
+  assert.equal(getFeatureUnlockLevel('zen')?.level, 4);
+  assert.equal(getFeatureUnlockLevel('miniTimer')?.level, 5);
+  assert.equal(getFeatureUnlockLevel('flowtime')?.level, 6);
+  assert.equal(getFeatureUnlockLevel('tags')?.level, 7);
+  assert.equal(getFeatureUnlockLevel('notes')?.level, 8);
+  assert.equal(getFeatureUnlockLevel('insights')?.level, 9);
+  assert.equal(getFeatureUnlockLevel('commandPalette')?.level, 10);
+  assert.equal(getFeatureUnlockLevel('breathing')?.level, 11);
+  assert.equal(getFeatureUnlockLevel('mcp')?.level, 12);
 
   assert.equal(
     getFeatureUnlockTooltip('tasks'),
-    'Normally unlocks at Level 2 (First Step) · after 1 pomodoro',
+    'Unlocks at Level 2 (First Step) · 50 XP',
   );
   assert.equal(
-    getFeatureUnlockTooltip('insights'),
-    'Normally unlocks at Level 7 (Quiet Patterns) · after 10 pomodoros',
+    getFeatureUnlockTooltip('commandPalette'),
+    'Unlocks at Level 10 (Quick Command) · 990 XP',
+  );
+  assert.equal(
+    getFeatureUnlockTooltip('soundscape'),
+    'Available from the start',
   );
 });
