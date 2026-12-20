@@ -1,11 +1,16 @@
 import { Timer, CheckSquare, Tag, BarChart3, BookOpen } from 'lucide-react';
 import type { AppView } from '../types/desk';
-import type { UnlockFeatureId } from '../utils/journey';
+import {
+  getFeatureUnlockLevel,
+  getFeatureUnlockTooltip,
+  type UnlockFeatureId,
+} from '../utils/journey';
 
 interface MobileBottomNavProps {
   activeView: AppView;
   unlockedViews: AppView[];
   newFeatures?: Set<UnlockFeatureId>;
+  demoMode?: boolean;
   onChangeView: (view: AppView) => void;
 }
 
@@ -25,6 +30,7 @@ export function MobileBottomNav({
   activeView,
   unlockedViews,
   newFeatures,
+  demoMode = false,
   onChangeView,
 }: MobileBottomNavProps) {
   const items = ALL_ITEMS.filter((item) => unlockedViews.includes(item.id));
@@ -66,12 +72,24 @@ export function MobileBottomNav({
               />
               <span className="relative">
                 <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.2 : 1.75} aria-hidden="true" />
-                {isNew && (
+                {isNew && !demoMode && (
                   <span
                     aria-label="New feature"
                     className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full border border-[var(--surface)] bg-[var(--accent-focus)]"
                   />
                 )}
+                {demoMode && id !== 'focus' && (() => {
+                  const lvl = getFeatureUnlockLevel(id);
+                  if (!lvl) return null;
+                  return (
+                    <span
+                      title={getFeatureUnlockTooltip(id)}
+                      className="absolute -top-1.5 -right-4 rounded-full border border-[var(--accent-focus)]/25 bg-[var(--accent-focus-soft)] px-1 text-[8px] font-bold leading-[1.3] text-[var(--accent-focus)] tabular-nums"
+                    >
+                      {lvl.level}
+                    </span>
+                  );
+                })()}
               </span>
               <span className="leading-none truncate max-w-full">{label}</span>
             </button>

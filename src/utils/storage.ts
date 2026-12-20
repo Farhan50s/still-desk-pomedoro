@@ -1,4 +1,10 @@
-import { DEFAULT_SETTINGS, type DeskData, type TimerMode } from '../types/desk';
+import {
+  DEFAULT_SETTINGS,
+  normalizeAmbientVolumes,
+  normalizeVisibleAmbientChannels,
+  type DeskData,
+  type TimerMode,
+} from '../types/desk';
 import { createEmptyDeskData } from './seedData';
 import { calculateRemainingFromEnd } from './timer';
 
@@ -30,10 +36,22 @@ export function loadDeskData(): DeskData {
       settings: {
         ...DEFAULT_SETTINGS,
         ...(parsed.settings ?? {}),
-        ambientVolumes: {
-          ...DEFAULT_SETTINGS.ambientVolumes,
-          ...(parsed.settings?.ambientVolumes ?? {}),
-        },
+        ambientVolumes: normalizeAmbientVolumes(parsed.settings?.ambientVolumes),
+        visibleAmbientChannels: normalizeVisibleAmbientChannels(
+          parsed.settings?.visibleAmbientChannels,
+        ),
+        ambientWarmth:
+          typeof parsed.settings?.ambientWarmth === 'number'
+            ? Math.max(0, Math.min(1, parsed.settings.ambientWarmth))
+            : DEFAULT_SETTINGS.ambientWarmth,
+        ambientDrift:
+          typeof parsed.settings?.ambientDrift === 'number'
+            ? Math.max(0, Math.min(1, parsed.settings.ambientDrift))
+            : DEFAULT_SETTINGS.ambientDrift,
+        ambientFadeMs:
+          typeof parsed.settings?.ambientFadeMs === 'number'
+            ? Math.max(150, Math.min(4000, Math.round(parsed.settings.ambientFadeMs)))
+            : DEFAULT_SETTINGS.ambientFadeMs,
       },
       tasks: parsed.tasks,
       activeTaskId:

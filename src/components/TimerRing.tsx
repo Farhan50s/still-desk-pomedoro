@@ -25,6 +25,8 @@ import {
   isBreakMode,
 } from '../utils/timer';
 import { NewFeatureTag } from './NewFeatureTag';
+import { DemoUnlockBadge } from './DemoUnlockBadge';
+import { getFeatureUnlockTooltip } from '../utils/journey';
 
 interface TimerRingProps {
   mode: TimerMode;
@@ -42,6 +44,7 @@ interface TimerRingProps {
   flowtimeIsNew?: boolean;
   miniTimerIsNew?: boolean;
   miniTimerOpen?: boolean;
+  demoMode?: boolean;
   onSelectMode: (mode: TimerMode) => void;
   onToggleRun: () => void;
   onReset: () => void;
@@ -83,6 +86,7 @@ export function TimerRing({
   flowtimeIsNew = false,
   miniTimerIsNew = false,
   miniTimerOpen = false,
+  demoMode = false,
   onSelectMode,
   onToggleRun,
   onReset,
@@ -156,7 +160,13 @@ export function TimerRing({
         <button
           type="button"
           onClick={onToggleMiniTimer}
-          title={miniTimerOpen ? 'Close floating mini timer' : 'Pop out floating mini timer'}
+          title={
+            demoMode
+              ? `Floating mini timer — ${getFeatureUnlockTooltip('miniTimer')}`
+              : miniTimerOpen
+                ? 'Close floating mini timer'
+                : 'Pop out floating mini timer'
+          }
           aria-label={miniTimerOpen ? 'Close floating mini timer' : 'Pop out floating mini timer'}
           className={`hidden md:flex absolute top-5 right-5 z-10 h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
             miniTimerOpen
@@ -197,8 +207,13 @@ export function TimerRing({
               }`}
             >
               <span>{getModeLabel(m)}</span>
-              {showNew && <NewFeatureTag compact className="hidden sm:inline-flex" />}
-              {showNew && (
+              {m === 'flowtime' && (
+                <span className="hidden sm:inline-flex">
+                  <DemoUnlockBadge feature="flowtime" show={demoMode} compact />
+                </span>
+              )}
+              {showNew && !demoMode && <NewFeatureTag compact className="hidden sm:inline-flex" />}
+              {showNew && !demoMode && (
                 <span
                   aria-hidden="true"
                   className="sm:hidden h-1.5 w-1.5 rounded-full bg-[var(--accent-focus)]"

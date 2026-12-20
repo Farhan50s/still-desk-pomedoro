@@ -8,14 +8,17 @@ import {
   Wind,
   SkipForward,
   Sliders,
+  Settings2,
   RotateCcw,
   X,
 } from 'lucide-react';
 import {
   AMBIENT_CHANNELS,
   ZEN_BACKDROPS,
+  normalizeVisibleAmbientChannels,
   type AmbientChannelId,
   type BackdropId,
+  type DeskSettings,
   type Task,
   type TimerMode,
 } from '../types/desk';
@@ -26,6 +29,7 @@ import {
   getPrimaryActionLabel,
   isBreakMode,
 } from '../utils/timer';
+import { SoundscapeSettingsPanel } from './SoundscapeSettingsPanel';
 
 interface ZenOverlayProps {
   mode: TimerMode;
@@ -36,12 +40,14 @@ interface ZenOverlayProps {
   activeTask: Task | null;
   ambientMuted: boolean;
   ambientVolumes: Record<AmbientChannelId, number>;
+  settings: DeskSettings;
   soundscapeUnlocked?: boolean;
   onToggleRun: () => void;
   onSkip: () => void;
   onToggleMute: () => void;
   onChangeAmbientVolume: (id: AmbientChannelId, volume: number) => void;
   onResetAmbient: () => void;
+  onUpdateSettings: (partial: Partial<DeskSettings>) => void;
   onChangeBackdrop: (id: BackdropId) => void;
   onOpenBreathing: () => void;
   onExit: () => void;
@@ -56,17 +62,20 @@ export function ZenOverlay({
   activeTask,
   ambientMuted,
   ambientVolumes,
+  settings,
   soundscapeUnlocked = true,
   onToggleRun,
   onSkip,
   onToggleMute,
   onChangeAmbientVolume,
   onResetAmbient,
+  onUpdateSettings,
   onChangeBackdrop,
   onOpenBreathing,
   onExit,
 }: ZenOverlayProps) {
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [mixerSettingsOpen, setMixerSettingsOpen] = useState(false);
   const mixerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -95,6 +104,9 @@ export function ZenOverlay({
   const progress = calculateProgress(remainingSeconds, totalSeconds);
   const hasPhoto = Boolean(backdrop.src);
   const activeChannelCount = Object.values(ambientVolumes).filter((v) => v > 0.01).length;
+  const visibleChannels = normalizeVisibleAmbientChannels(settings.visibleAmbientChannels)
+    .map((id) => AMBIENT_CHANNELS.find((ch) => ch.id === id))
+    .filter((ch): ch is (typeof AMBIENT_CHANNELS)[number] => Boolean(ch));
 
   const size = 320;
   const stroke = 6;
@@ -177,32 +189,34 @@ export function ZenOverlay({
                   role="dialog"
                   aria-label="Zen ambient sound mixer"
                   data-testid="zen-mixer-panel"
-                  className={`absolute right-0 mt-2.5 w-[min(310px,calc(100vw-2.5rem))] rounded-2xl border p-4 shadow-2xl ${
+                  className={`absolute right-0 mt-2.5 w-[min(336px,calc(100vw-2.5rem))] max-h-[82vh] overflow-y-auto rounded-2xl border p-4 shadow-2xl ${
                     hasPhoto
-                      ? 'border-white/15 bg-[#101815]/88 text-white backdrop-blur-xl'
-                      : 'border-[var(--border)] bg-[var(--surface)]/95 text-[var(--text-primary)] backdrop-blur-md'
+                      ? 'border-white/15 bg-[#101815]/90 text-white backdrop-blur-xl'
+                      : 'border-[var(--border)] bg-[var(--surface)]/96 text-[var(--text-primary)] backdrop-blur-md'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 pb-3 border-b border-current/10">
                     <div>
                       <div className="text-sm font-semibold leading-tight">
-                        Sound Mixer
+                        {mixerSettingsOpen ? 'Sound Settings' : 'Sound Mixer'}
                       </div>
                       <div
                         className={`mt-0.5 text-[11px] tabular-nums ${
                           hasPhoto ? 'text-white/65' : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {activeChannelCount === 0
-                          ? 'Layer calm ambient sounds'
-                          : ambientMuted
-                            ? `${activeChannelCount} paused (muted)`
-                            : `${activeChannelCount} active`}
+                        {mixerSettingsOpen
+                          ? 'Presets, warmth & visible sounds'
+                          : activeChannelCount === 0
+                            ? 'Layer calm ambient sounds'
+                            : ambientMuted
+                              ? `${activeChannelCount} paused (muted)`
+                              : `${activeChannelCount} active`}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1">
-                      {activeChannelCount > 0 && (
+                      {activeChannelCount > 0 && !mixerSettingsOpen && (
                         <button
                           type="button"
                           onClick={onResetAmbient}
@@ -219,6 +233,25 @@ export function ZenOverlay({
                       )}
                       <button
                         type="button"
+                        onClick={() => setMixerSettingsOpen((v) => !v)}
+                        aria-label={mixerSettingsOpen ? 'Back to mixer sliders' : 'Soundscape settings'}
+                        aria-expanded={mixerSettingsOpen}
+                        title="Sound settings"
+                        data-testid="zen-soundscape-settings-toggle"
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                          mixerSettingsOpen
+                            ? hasPhoto
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[var(--accent-focus-soft)] text-[var(--accent-focus)]'
+                            : hasPhoto
+                              ? 'text-white/70 hover:bg-white/12 hover:text-white'
+                              : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setMixerOpen(false)}
                         aria-label="Close Zen sound mixer"
                         className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
@@ -232,61 +265,73 @@ export function ZenOverlay({
                     </div>
                   </div>
 
-                  <div className="mt-3 space-y-3">
-                    {AMBIENT_CHANNELS.map((channel) => {
-                      const val = ambientVolumes[channel.id] ?? 0;
-                      const pct = Math.round(val * 100);
-                      return (
-                        <div key={channel.id} className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <label
-                              htmlFor={`zen-ambient-${channel.id}`}
-                              className="flex items-center gap-1.5 font-medium"
-                            >
-                              <span>{channel.label}</span>
+                  {mixerSettingsOpen ? (
+                    <div className="mt-3">
+                      <SoundscapeSettingsPanel
+                        settings={settings}
+                        onUpdateSettings={onUpdateSettings}
+                        variant={hasPhoto ? 'glass' : 'surface'}
+                        idPrefix="zen-"
+                        constrainVisibleHeight={false}
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      {visibleChannels.map((channel) => {
+                        const val = ambientVolumes[channel.id] ?? 0;
+                        const pct = Math.round(val * 100);
+                        return (
+                          <div key={channel.id} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <label
+                                htmlFor={`zen-ambient-${channel.id}`}
+                                className="flex items-center gap-1.5 font-medium"
+                              >
+                                <span>{channel.label}</span>
+                                <span
+                                  className={`text-[10px] font-normal ${
+                                    hasPhoto ? 'text-white/50' : 'text-[var(--text-muted)]'
+                                  }`}
+                                >
+                                  {channel.hint}
+                                </span>
+                              </label>
                               <span
-                                className={`text-[10px] font-normal ${
-                                  hasPhoto ? 'text-white/50' : 'text-[var(--text-muted)]'
+                                className={`text-[11px] tabular-nums ${
+                                  pct > 0
+                                    ? hasPhoto
+                                      ? 'text-white font-medium'
+                                      : 'text-[var(--accent-focus)] font-medium'
+                                    : hasPhoto
+                                      ? 'text-white/45'
+                                      : 'text-[var(--text-muted)]'
                                 }`}
                               >
-                                {channel.hint}
+                                {pct}%
                               </span>
-                            </label>
-                            <span
-                              className={`text-[11px] tabular-nums ${
-                                pct > 0
-                                  ? hasPhoto
-                                    ? 'text-white font-medium'
-                                    : 'text-[var(--accent-focus)] font-medium'
-                                  : hasPhoto
-                                    ? 'text-white/45'
-                                    : 'text-[var(--text-muted)]'
+                            </div>
+                            <input
+                              id={`zen-ambient-${channel.id}`}
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={val}
+                              onChange={(e) =>
+                                onChangeAmbientVolume(channel.id, Number(e.target.value))
+                              }
+                              aria-label={`${channel.label} volume`}
+                              className={`h-1.5 w-full cursor-pointer appearance-none rounded-full ${
+                                hasPhoto
+                                  ? 'bg-white/20 accent-white'
+                                  : 'bg-[var(--surface-subtle)] accent-[var(--accent-focus)]'
                               }`}
-                            >
-                              {pct}%
-                            </span>
+                            />
                           </div>
-                          <input
-                            id={`zen-ambient-${channel.id}`}
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.05}
-                            value={val}
-                            onChange={(e) =>
-                              onChangeAmbientVolume(channel.id, Number(e.target.value))
-                            }
-                            aria-label={`${channel.label} volume`}
-                            className={`h-1.5 w-full cursor-pointer appearance-none rounded-full ${
-                              hasPhoto
-                                ? 'bg-white/20 accent-white'
-                                : 'bg-[var(--surface-subtle)] accent-[var(--accent-focus)]'
-                            }`}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

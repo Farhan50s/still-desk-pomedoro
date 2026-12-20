@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Check, Plus, Trash2, ArrowUpRight, Flag } from 'lucide-react';
 import { TASK_CATEGORIES, type Task, type TaskCategory } from '../types/desk';
 import { NewFeatureTag } from './NewFeatureTag';
+import { DemoUnlockBadge } from './DemoUnlockBadge';
 
 interface InlineTaskListProps {
   tasks: Task[];
   activeTaskId: string | null;
   isNew?: boolean;
+  demoMode?: boolean;
   onSelectActive: (id: string) => void;
   onToggleComplete: (id: string) => void;
   onAddTask: (title: string, estimated: number, category: TaskCategory) => void;
@@ -20,6 +22,7 @@ export function InlineTaskList({
   tasks,
   activeTaskId,
   isNew = false,
+  demoMode = false,
   onSelectActive,
   onToggleComplete,
   onAddTask,
@@ -58,7 +61,8 @@ export function InlineTaskList({
         <div>
           <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
             <span>Today&apos;s Tasks</span>
-            {isNew && <NewFeatureTag compact />}
+            <DemoUnlockBadge feature="tasks" show={demoMode} compact />
+            {isNew && !demoMode && <NewFeatureTag compact />}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
             {incompleteCount} open

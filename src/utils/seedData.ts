@@ -259,6 +259,7 @@ export function createSeedData(): DeskData {
     settings: {
       ...DEFAULT_SETTINGS,
       ambientVolumes: { ...DEFAULT_SETTINGS.ambientVolumes },
+      visibleAmbientChannels: [...(DEFAULT_SETTINGS.visibleAmbientChannels ?? [])],
       unlockAllFeatures: true,
     },
     tasks,
@@ -276,7 +277,13 @@ export function createEmptyDeskData(preserveSettings = DEFAULT_SETTINGS): DeskDa
     settings: {
       ...DEFAULT_SETTINGS,
       ...preserveSettings,
-      ambientVolumes: { ...preserveSettings.ambientVolumes },
+      ambientVolumes: {
+        ...DEFAULT_SETTINGS.ambientVolumes,
+        ...preserveSettings.ambientVolumes,
+      },
+      visibleAmbientChannels: [
+        ...(preserveSettings.visibleAmbientChannels ?? DEFAULT_SETTINGS.visibleAmbientChannels ?? []),
+      ],
     },
     tasks: [],
     activeTaskId: null,

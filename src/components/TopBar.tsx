@@ -19,6 +19,8 @@ import type { PublicUser } from '../server/types';
 import type { JourneyProgress, UnlockFeatureId } from '../utils/journey';
 import { PWAInstallButton } from './PWAInstallButton';
 import { NewFeatureTag } from './NewFeatureTag';
+import { DemoUnlockBadge } from './DemoUnlockBadge';
+import { getFeatureUnlockTooltip } from '../utils/journey';
 
 interface TopBarProps {
   activeView: AppView;
@@ -46,6 +48,7 @@ interface TopBarProps {
   journeyProgress: JourneyProgress;
   hasNewUnlock?: boolean;
   levelPulseKey?: number;
+  demoMode?: boolean;
 }
 
 const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
@@ -96,6 +99,7 @@ export function TopBar({
   journeyProgress,
   hasNewUnlock = false,
   levelPulseKey = 0,
+  demoMode = false,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -174,7 +178,10 @@ export function TopBar({
                   }`}
                 >
                   <span>{item.label}</span>
-                  {isNew && <NewFeatureTag compact />}
+                  {item.id !== 'focus' && (
+                    <DemoUnlockBadge feature={item.id} show={demoMode} compact />
+                  )}
+                  {isNew && !demoMode && <NewFeatureTag compact />}
                   <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent-focus)] transition-all duration-200 ${
@@ -268,11 +275,13 @@ export function TopBar({
                     : 'Open soundscape'
               }
               title={
-                soundMuted
-                  ? 'Soundscape (muted)'
-                  : soundActiveCount > 0
-                    ? `Soundscape (${soundActiveCount} active)`
-                    : 'Soundscape'
+                demoMode
+                  ? `Soundscape — ${getFeatureUnlockTooltip('soundscape')}`
+                  : soundMuted
+                    ? 'Soundscape (muted)'
+                    : soundActiveCount > 0
+                      ? `Soundscape (${soundActiveCount} active)`
+                      : 'Soundscape'
               }
               className="relative hidden md:flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
@@ -508,11 +517,14 @@ export function TopBar({
                       )}
                       <span>Soundscape</span>
                     </span>
-                    {!soundMuted && soundActiveCount > 0 && (
-                      <span className="text-[10px] font-medium text-[var(--accent-focus)] tabular-nums">
-                        {soundActiveCount} on
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1.5">
+                      <DemoUnlockBadge feature="soundscape" show={demoMode} compact />
+                      {!soundMuted && soundActiveCount > 0 && (
+                        <span className="text-[10px] font-medium text-[var(--accent-focus)] tabular-nums">
+                          {soundActiveCount} on
+                        </span>
+                      )}
+                    </span>
                   </button>
                 )}
 
@@ -556,7 +568,10 @@ export function TopBar({
                       <Wind className="h-3.5 w-3.5 text-[var(--accent-focus)]" aria-hidden="true" />
                       <span>Guided breathing</span>
                     </span>
-                    {newFeatures?.has('breathing') && <NewFeatureTag compact />}
+                    <span className="inline-flex items-center gap-1.5">
+                      <DemoUnlockBadge feature="breathing" show={demoMode} compact />
+                      {newFeatures?.has('breathing') && !demoMode && <NewFeatureTag compact />}
+                    </span>
                   </button>
                 )}
 
@@ -573,10 +588,13 @@ export function TopBar({
                     <span className="inline-flex items-center gap-2.5">
                       <Plug className="h-3.5 w-3.5 text-[var(--accent-focus)]" aria-hidden="true" />
                       <span>AI &amp; MCP</span>
-                      {newFeatures?.has('mcp') && <NewFeatureTag compact />}
+                      {newFeatures?.has('mcp') && !demoMode && <NewFeatureTag compact />}
                     </span>
-                    <span className="text-[10px] text-[var(--text-muted)]">
-                      {user ? 'Protected' : 'Sign in'}
+                    <span className="inline-flex items-center gap-1.5">
+                      <DemoUnlockBadge feature="mcp" show={demoMode} compact />
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        {user ? 'Protected' : 'Sign in'}
+                      </span>
                     </span>
                   </button>
                 )}
@@ -605,12 +623,18 @@ export function TopBar({
             <button
               type="button"
               onClick={onEnterZen}
-              aria-label="Enter Zen Mode"
+              aria-label={demoMode ? `Enter Zen Mode. ${getFeatureUnlockTooltip('zen')}` : 'Enter Zen Mode'}
+              title={demoMode ? getFeatureUnlockTooltip('zen') : 'Enter Zen Mode'}
               className="relative inline-flex h-9 w-9 min-[420px]:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-focus)] px-0 min-[420px]:px-3 sm:px-3.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-all duration-150 hover:bg-[var(--accent-focus-hover)] active:scale-[0.98] cursor-pointer dark:text-[#0f1714]"
             >
               <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden min-[420px]:inline">Zen</span>
-              {newFeatures?.has('zen') && (
+              {demoMode && (
+                <span className="hidden sm:inline-flex">
+                  <DemoUnlockBadge feature="zen" show inverted compact />
+                </span>
+              )}
+              {newFeatures?.has('zen') && !demoMode && (
                 <span
                   aria-hidden="true"
                   className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--surface)] bg-white dark:bg-[#d8efe2]"

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, Plug, Sparkles } from 'lucide-react';
 import {
+  DEFAULT_SETTINGS,
+  createZeroAmbientVolumes,
   type AmbientChannelId,
   type AppView,
   type ChimeTone,
@@ -83,6 +85,18 @@ import { AuthModal } from './components/AuthModal';
 import { BreathingPacer } from './components/BreathingPacer';
 import { ZenOverlay } from './components/ZenOverlay';
 import { CommandPalette } from './components/CommandPalette';
+import { WelcomePromptCard } from './components/WelcomePromptCard';
+import { DemoModeBanner } from './components/DemoModeBanner';
+import { GuestBackupBanner } from './components/GuestBackupBanner';
+import {
+  GUEST_BACKUP_DISMISSED_KEY,
+  WELCOME_CHOICE_KEY,
+  dismissGuestBackupNudge,
+  isGuestBackupNudgeDismissed,
+  readWelcomeChoice,
+  saveWelcomeChoice,
+  shouldShowGuestBackupNudge,
+} from './utils/welcomePrefs';
 import {
   enqueueDeskSync,
   flushQueuedDeskSync,
@@ -156,7 +170,15 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authDefaultImportGuest, setAuthDefaultImportGuest] = useState(false);
   const [revealedMcpToken, setRevealedMcpToken] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(
+    () => readWelcomeChoice() !== null,
+  );
+  const [guestBackupDismissed, setGuestBackupDismissed] = useState(() =>
+    isGuestBackupNudgeDismissed(),
+  );
 
   const [mcpRecentActive, setMcpRecentActive] = useState(false);
   const [lastAgentAction, setLastAgentAction] = useState<{
@@ -222,15 +244,15 @@ export default function App() {
   }, []);
 
   // Persist desk data locally ONLY in Guest Mode after auth check finishes
-  // (prevents signed-in reloads or accounts from leaving data in localStorage)
+  // Persist desk locally ONLY in real Guest Mode (never in Demo Mode or signed-in accounts)
   useEffect(() => {
-    if (!authChecked || user) return;
+    if (!authChecked || user || demoMode) return;
     saveDeskData(desk);
-  }, [authChecked, desk, user]);
+  }, [authChecked, desk, user, demoMode]);
 
-  // Persist timer runtime locally ONLY in Guest Mode after auth check finishes
+  // Persist timer runtime locally ONLY in real Guest Mode after auth check finishes
   useEffect(() => {
-    if (!authChecked || user) return;
+    if (!authChecked || user || demoMode) return;
     saveTimerRuntime({
       mode,
       totalSeconds,
@@ -240,7 +262,7 @@ export default function App() {
       endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
       flowStartTimestampMs: mode === 'flowtime' && isRunning ? flowStartTimestampRef.current : null,
     });
-  }, [authChecked, user, mode, totalSeconds, remainingSeconds, elapsedSeconds, isRunning, cycleCount]);
+  }, [authChecked, user, demoMode, mode, totalSeconds, remainingSeconds, elapsedSeconds, isRunning, cycleCount]);
 
   // Check active session on mount (no login wall — Guest Mode works immediately if null)
   useEffect(() => {
@@ -252,11 +274,12 @@ export default function App() {
         const authedUser = data?.user ?? null;
         if (authedUser) {
           // Immediately remove any leftover Guest Mode data or other users' queues,
-          // while preserving this exact user's pending offline sync queue across reload.
+          // while preserving this exact user's pending offline sync queue and welcome choice.
           const ownQueueKey = getSyncQueueStorageKey(authedUser.id);
-          clearStoredDeskData([ownQueueKey]);
+          clearStoredDeskData([ownQueueKey, WELCOME_CHOICE_KEY]);
           void clearPrivateClientCaches();
           setHasPendingSync(Boolean(readQueuedDeskSync(authedUser.id)));
+          setDemoMode(false);
           setSelectedNoteId(null);
           setPendingReflectionSessionId(null);
           setReflectionDraft('');
@@ -512,8 +535,19 @@ export default function App() {
     calmAudio.syncAmbient(
       desk.settings.ambientVolumes,
       desk.settings.ambientMuted,
+      {
+        warmth: desk.settings.ambientWarmth,
+        drift: desk.settings.ambientDrift,
+        fadeMs: desk.settings.ambientFadeMs,
+      },
     );
-  }, [desk.settings.ambientVolumes, desk.settings.ambientMuted]);
+  }, [
+    desk.settings.ambientVolumes,
+    desk.settings.ambientMuted,
+    desk.settings.ambientWarmth,
+    desk.settings.ambientDrift,
+    desk.settings.ambientFadeMs,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1171,14 +1205,7 @@ export default function App() {
       ...prev,
       settings: {
         ...prev.settings,
-        ambientVolumes: {
-          rain: 0,
-          fireplace: 0,
-          cafe: 0,
-          wind: 0,
-          brown: 0,
-          binaural: 0,
-        },
+        ambientVolumes: createZeroAmbientVolumes(),
       },
     }));
   }, []);
@@ -1608,7 +1635,7 @@ export default function App() {
       clearActiveTimerInterval();
       endTimestampRef.current = null;
       flowStartTimestampRef.current = null;
-      clearStoredDeskData();
+      clearStoredDeskData([WELCOME_CHOICE_KEY]);
       void clearPrivateClientCaches();
       setLastAgentAction(null);
       setMcpRecentActive(false);
@@ -1623,6 +1650,10 @@ export default function App() {
       setPaletteOpen(false);
       setHasPendingSync(false);
       setIsSyncingQueue(false);
+      setDemoMode(false);
+      setAuthDefaultImportGuest(false);
+      setWelcomeDismissed(true);
+      saveWelcomeChoice('auth');
       setAuthChecked(true);
       setUser(payload.user);
       setAuthModalOpen(false);
@@ -1660,12 +1691,14 @@ export default function App() {
     clearActiveTimerInterval();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
-    clearStoredDeskData();
+    clearStoredDeskData([WELCOME_CHOICE_KEY]);
     await clearPrivateClientCaches();
 
     const freshDesk = createEmptyDeskData();
     const freshSeconds = getModeDurationSeconds('focus', freshDesk.settings);
     setUser(null);
+    setDemoMode(false);
+    setAuthDefaultImportGuest(false);
     setDesk(freshDesk);
     setActiveView('focus');
     setMode('focus');
@@ -1694,6 +1727,97 @@ export default function App() {
     }, 350);
     notify('Signed out. Back in Guest Mode.');
   }, [clearActiveTimerInterval, notify]);
+
+  const handleEnterDemo = useCallback(() => {
+    saveWelcomeChoice('demo');
+    setWelcomeDismissed(true);
+    clearActiveTimerInterval();
+    endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
+    const currentTheme = activeTheme;
+    const demoDesk = createSeedData();
+    demoDesk.settings.theme = currentTheme;
+    demoDesk.settings.darkMode = currentTheme === 'dark';
+    const focusSecs = getModeDurationSeconds('focus', demoDesk.settings);
+    setDemoMode(true);
+    setDesk(demoDesk);
+    setActiveView('focus');
+    setMode('focus');
+    setTotalSeconds(focusSecs);
+    setRemainingSeconds(focusSecs);
+    setElapsedSeconds(0);
+    setIsRunning(false);
+    setCycleCount(2);
+    setSelectedNoteId(null);
+    setPendingReflectionSessionId(null);
+    setReflectionDraft('');
+    setJourneyModal(null);
+    setPaletteOpen(false);
+    notify('Demo Mode active — all Quiet Journey tools are open to explore.');
+  }, [activeTheme, clearActiveTimerInterval, notify]);
+
+  const handleExitDemoToFresh = useCallback(() => {
+    saveWelcomeChoice('guest');
+    setWelcomeDismissed(true);
+    clearActiveTimerInterval();
+    endTimestampRef.current = null;
+    flowStartTimestampRef.current = null;
+    clearStoredDeskData([WELCOME_CHOICE_KEY, GUEST_BACKUP_DISMISSED_KEY]);
+    const preserveTheme = {
+      ...DEFAULT_SETTINGS,
+      theme: activeTheme,
+      darkMode: activeTheme === 'dark',
+    };
+    const freshDesk = createEmptyDeskData(preserveTheme);
+    const focusSecs = getModeDurationSeconds('focus', freshDesk.settings);
+    setDemoMode(false);
+    setDesk(freshDesk);
+    setActiveView('focus');
+    setMode('focus');
+    setTotalSeconds(focusSecs);
+    setRemainingSeconds(focusSecs);
+    setElapsedSeconds(0);
+    setIsRunning(false);
+    setCycleCount(0);
+    setSelectedNoteId(null);
+    setPendingReflectionSessionId(null);
+    setReflectionDraft('');
+    setJourneyModal(null);
+    setZenOpen(false);
+    setBreathingOpen(false);
+    setSoundDrawerOpen(false);
+    setPaletteOpen(false);
+    notify('Left Demo Mode. Your desk is clean and ready.');
+  }, [activeTheme, clearActiveTimerInterval, notify]);
+
+  const handleWelcomeStartFresh = useCallback(() => {
+    saveWelcomeChoice('guest');
+    setWelcomeDismissed(true);
+  }, []);
+
+  const handleWelcomeSignIn = useCallback(() => {
+    saveWelcomeChoice('auth');
+    setWelcomeDismissed(true);
+    setAuthDefaultImportGuest(false);
+    setAuthMode('login');
+    setAuthModalOpen(true);
+  }, []);
+
+  const handleWelcomeDismiss = useCallback(() => {
+    saveWelcomeChoice('dismissed');
+    setWelcomeDismissed(true);
+  }, []);
+
+  const handleDismissGuestBackup = useCallback(() => {
+    dismissGuestBackupNudge();
+    setGuestBackupDismissed(true);
+  }, []);
+
+  const handleProtectGuestProgress = useCallback(() => {
+    setAuthDefaultImportGuest(true);
+    setAuthMode('signup');
+    setAuthModalOpen(true);
+  }, []);
 
   const handleRegenerateMcpToken = useCallback(async () => {
     try {
@@ -1840,6 +1964,7 @@ export default function App() {
         }}
         user={user}
         onOpenAuth={() => {
+          setAuthDefaultImportGuest(false);
           setAuthMode('login');
           setAuthModalOpen(true);
         }}
@@ -1848,7 +1973,32 @@ export default function App() {
         journeyProgress={journey}
         hasNewUnlock={newFeatures.size > 0}
         levelPulseKey={journeyPulseKey}
+        demoMode={demoMode}
       />
+
+      {demoMode && (
+        <DemoModeBanner
+          onStartFresh={handleExitDemoToFresh}
+          onSignIn={() => {
+            setAuthDefaultImportGuest(false);
+            setAuthMode('login');
+            setAuthModalOpen(true);
+          }}
+        />
+      )}
+
+      {shouldShowGuestBackupNudge({
+        isSignedIn: Boolean(user),
+        isDemoMode: demoMode,
+        currentLevel: journey.currentLevel.level,
+        dismissed: guestBackupDismissed,
+      }) && (
+        <GuestBackupBanner
+          level={journey.currentLevel.level}
+          onProtectProgress={handleProtectGuestProgress}
+          onDismiss={handleDismissGuestBackup}
+        />
+      )}
 
       <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-8 sm:py-8 pb-28 md:pb-9">
         {/* Active View */}
@@ -1867,7 +2017,7 @@ export default function App() {
                   </span>
                 </div>
 
-                {(desk.tasks.length > 0 || desk.sessions.length > 0) && (
+                {!demoMode && (desk.tasks.length > 0 || desk.sessions.length > 0) && (
                   <button
                     type="button"
                     onClick={handleStartFresh}
@@ -1905,6 +2055,7 @@ export default function App() {
                     flowtimeIsNew={newFeatures.has('flowtime')}
                     miniTimerIsNew={newFeatures.has('miniTimer')}
                     miniTimerOpen={miniTimerOpen}
+                    demoMode={demoMode}
                     onSelectMode={handleSelectMode}
                     onToggleRun={handleToggleRun}
                     onReset={handleReset}
@@ -1970,6 +2121,7 @@ export default function App() {
                     <AmbientMixer
                       settings={desk.settings}
                       isNew={newFeatures.has('soundscape')}
+                      demoMode={demoMode}
                       onChangeAmbientVolume={handleChangeAmbientVolume}
                       onToggleAmbientMute={() =>
                         handleUpdateSettings({ ambientMuted: !desk.settings.ambientMuted })
@@ -1990,6 +2142,7 @@ export default function App() {
                       tasks={desk.tasks}
                       activeTaskId={desk.activeTaskId}
                       isNew={newFeatures.has('tasks')}
+                      demoMode={demoMode}
                       onSelectActive={(id) =>
                         setDesk((prev) => ({ ...prev, activeTaskId: id }))
                       }
@@ -2012,6 +2165,7 @@ export default function App() {
                       <QuickScratchpad
                         items={desk.scratchpad}
                         isNew={newFeatures.has('scratchpad')}
+                        demoMode={demoMode}
                         onAdd={handleAddScratch}
                         onPromoteToTask={handlePromoteScratch}
                         onDelete={handleDeleteScratch}
@@ -2110,7 +2264,12 @@ export default function App() {
       </main>
 
       <footer className="mx-auto max-w-[1200px] px-5 pb-24 md:pb-10 pt-2 sm:px-8 text-center text-xs text-[var(--text-muted)]">
-        Stilldesk · {user ? 'Synced privately to your account.' : 'Guest Mode · saved in your browser.'}
+        Stilldesk ·{' '}
+        {user
+          ? 'Synced privately to your account.'
+          : demoMode
+            ? 'Demo Mode · sample data is not saved.'
+            : 'Guest Mode · saved in your browser.'}
         <span className="desktop-hint">
           {' '}
           Press{' '}
@@ -2129,6 +2288,7 @@ export default function App() {
         activeView={activeView}
         unlockedViews={unlockedViewsList}
         newFeatures={newFeatures}
+        demoMode={demoMode}
         onChangeView={setActiveView}
       />
 
@@ -2266,11 +2426,31 @@ export default function App() {
       {authModalOpen && (
         <AuthModal
           initialMode={authMode}
-          guestDesk={desk}
+          guestDesk={demoMode ? createEmptyDeskData() : desk}
+          defaultImportGuest={!demoMode && authDefaultImportGuest}
           onSuccess={handleAuthSuccess}
-          onClose={() => setAuthModalOpen(false)}
+          onClose={() => {
+            setAuthModalOpen(false);
+            setAuthDefaultImportGuest(false);
+          }}
         />
       )}
+
+      {authChecked &&
+        !user &&
+        !demoMode &&
+        !welcomeDismissed &&
+        !authModalOpen &&
+        desk.tasks.length === 0 &&
+        desk.sessions.length === 0 &&
+        desk.notes.length === 0 && (
+          <WelcomePromptCard
+            onStartFresh={handleWelcomeStartFresh}
+            onSignIn={handleWelcomeSignIn}
+            onTryDemo={handleEnterDemo}
+            onDismiss={handleWelcomeDismiss}
+          />
+        )}
 
       {breathingOpen && (
         <BreathingPacer onClose={() => setBreathingOpen(false)} />
@@ -2286,6 +2466,7 @@ export default function App() {
           activeTask={activeTask}
           ambientMuted={desk.settings.ambientMuted}
           ambientVolumes={desk.settings.ambientVolumes}
+          settings={desk.settings}
           soundscapeUnlocked={soundscapeUnlocked}
           onToggleRun={handleToggleRun}
           onSkip={handleSkip}
@@ -2294,6 +2475,7 @@ export default function App() {
           }
           onChangeAmbientVolume={handleChangeAmbientVolume}
           onResetAmbient={handleResetAmbient}
+          onUpdateSettings={handleUpdateSettings}
           onChangeBackdrop={(id) => handleUpdateSettings({ zenBackdrop: id })}
           onOpenBreathing={() => setBreathingOpen(true)}
           onExit={() => setZenOpen(false)}

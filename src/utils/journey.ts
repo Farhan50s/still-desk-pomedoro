@@ -283,6 +283,22 @@ export function getLevelDef(levelNumber: number): JourneyLevelDef | null {
   return JOURNEY_LEVELS.find((l) => l.level === levelNumber) ?? null;
 }
 
+export function getFeatureUnlockLevel(
+  feature: UnlockFeatureId,
+): JourneyLevelDef | null {
+  return JOURNEY_LEVELS.find((lvl) => lvl.unlocks.includes(feature)) ?? null;
+}
+
+export function getFeatureUnlockTooltip(feature: UnlockFeatureId): string {
+  const level = getFeatureUnlockLevel(feature);
+  if (!level) return 'Available from the start';
+  const countLabel =
+    level.requiredPomodoros === 1
+      ? '1 pomodoro'
+      : `${level.requiredPomodoros} pomodoros`;
+  return `Normally unlocks at Level ${level.level} (${level.title}) · after ${countLabel}`;
+}
+
 export function resolveActiveTheme(
   settings: Pick<DeskSettings, 'theme' | 'darkMode'>,
 ): 'light' | 'paper' | 'dark' {

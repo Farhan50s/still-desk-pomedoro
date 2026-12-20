@@ -14,6 +14,18 @@ import {
   type StorageLike,
 } from './offlineSyncQueue.ts';
 import { clearStoredDeskData } from './storage.ts';
+import {
+  getFeatureUnlockLevel,
+  getFeatureUnlockTooltip,
+} from './journey.ts';
+import {
+  GUEST_BACKUP_NUDGE_LEVEL,
+  dismissGuestBackupNudge,
+  isGuestBackupNudgeDismissed,
+  readWelcomeChoice,
+  saveWelcomeChoice,
+  shouldShowGuestBackupNudge,
+} from './welcomePrefs.ts';
 
 function createMemoryStorage(): StorageLike & {
   length: number;
@@ -231,4 +243,86 @@ test('clearStoredDeskData preserves only explicitly requested queue key on reloa
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   }
+});
+
+test('welcome prompt choice and Level 5+ guest backup nudge behave predictably', () => {
+  const storage = createMemoryStorage();
+  assert.equal(readWelcomeChoice(storage), null);
+  saveWelcomeChoice('demo', storage);
+  assert.equal(readWelcomeChoice(storage), 'demo');
+  saveWelcomeChoice('guest', storage);
+  assert.equal(readWelcomeChoice(storage), 'guest');
+
+  assert.equal(isGuestBackupNudgeDismissed(storage), false);
+  assert.equal(
+    shouldShowGuestBackupNudge({
+      isSignedIn: false,
+      isDemoMode: false,
+      currentLevel: GUEST_BACKUP_NUDGE_LEVEL - 1,
+      dismissed: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowGuestBackupNudge({
+      isSignedIn: false,
+      isDemoMode: false,
+      currentLevel: GUEST_BACKUP_NUDGE_LEVEL,
+      dismissed: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowGuestBackupNudge({
+      isSignedIn: false,
+      isDemoMode: true,
+      currentLevel: 8,
+      dismissed: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowGuestBackupNudge({
+      isSignedIn: true,
+      isDemoMode: false,
+      currentLevel: 8,
+      dismissed: false,
+    }),
+    false,
+  );
+
+  dismissGuestBackupNudge(storage);
+  assert.equal(isGuestBackupNudgeDismissed(storage), true);
+  assert.equal(
+    shouldShowGuestBackupNudge({
+      isSignedIn: false,
+      isDemoMode: false,
+      currentLevel: 7,
+      dismissed: true,
+    }),
+    false,
+  );
+});
+
+test('getFeatureUnlockLevel and getFeatureUnlockTooltip map features to exact Journey levels', () => {
+  assert.equal(getFeatureUnlockLevel('tasks')?.level, 2);
+  assert.equal(getFeatureUnlockLevel('soundscape')?.level, 3);
+  assert.equal(getFeatureUnlockLevel('zen')?.level, 3);
+  assert.equal(getFeatureUnlockLevel('scratchpad')?.level, 4);
+  assert.equal(getFeatureUnlockLevel('miniTimer')?.level, 4);
+  assert.equal(getFeatureUnlockLevel('flowtime')?.level, 5);
+  assert.equal(getFeatureUnlockLevel('tags')?.level, 5);
+  assert.equal(getFeatureUnlockLevel('notes')?.level, 6);
+  assert.equal(getFeatureUnlockLevel('insights')?.level, 7);
+  assert.equal(getFeatureUnlockLevel('breathing')?.level, 8);
+  assert.equal(getFeatureUnlockLevel('mcp')?.level, 8);
+
+  assert.equal(
+    getFeatureUnlockTooltip('tasks'),
+    'Normally unlocks at Level 2 (First Step) · after 1 pomodoro',
+  );
+  assert.equal(
+    getFeatureUnlockTooltip('insights'),
+    'Normally unlocks at Level 7 (Quiet Patterns) · after 10 pomodoros',
+  );
 });

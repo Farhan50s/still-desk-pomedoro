@@ -3,6 +3,8 @@ import {
   CHIME_OPTIONS,
   TASK_CATEGORIES,
   ZEN_BACKDROPS,
+  normalizeAmbientVolumes,
+  normalizeVisibleAmbientChannels,
   type AmbientChannelId,
   type AppView,
   type BackdropId,
@@ -136,9 +138,9 @@ export function sanitizeDeskSyncPayload(
     typeof nextSettings.ambientVolumes === 'object' && nextSettings.ambientVolumes !== null
       ? (nextSettings.ambientVolumes as Record<string, unknown>)
       : {};
-  const ambientVolumes: Record<AmbientChannelId, number> = {
-    ...current.desk.settings.ambientVolumes,
-  };
+  const ambientVolumes: Record<AmbientChannelId, number> = normalizeAmbientVolumes(
+    current.desk.settings.ambientVolumes,
+  );
   for (const ch of VALID_AMBIENT) {
     const v = asNumber(rawVolumes[ch], 0, 1);
     if (v !== null) ambientVolumes[ch] = v;
@@ -166,6 +168,21 @@ export function sanitizeDeskSyncPayload(
     tickEnabled: Boolean(nextSettings.tickEnabled),
     ambientMuted: Boolean(nextSettings.ambientMuted),
     ambientVolumes,
+    visibleAmbientChannels: normalizeVisibleAmbientChannels(
+      nextSettings.visibleAmbientChannels ?? current.desk.settings.visibleAmbientChannels,
+    ),
+    ambientWarmth:
+      asNumber(nextSettings.ambientWarmth, 0, 1) ??
+      current.desk.settings.ambientWarmth ??
+      0.55,
+    ambientDrift:
+      asNumber(nextSettings.ambientDrift, 0, 1) ??
+      current.desk.settings.ambientDrift ??
+      0.35,
+    ambientFadeMs:
+      asNumber(nextSettings.ambientFadeMs, 150, 4000) ??
+      current.desk.settings.ambientFadeMs ??
+      900,
     notificationsEnabled: Boolean(nextSettings.notificationsEnabled),
     wakeLockEnabled: Boolean(nextSettings.wakeLockEnabled),
     darkMode:
@@ -1137,7 +1154,7 @@ export function executeMcpTool(
   if (name === 'update_settings') {
     const cur = snapshot.desk.settings;
     const rawAmb = args.ambientVolumes as Record<string, unknown> | undefined;
-    const nextAmbient = { ...cur.ambientVolumes };
+    const nextAmbient = normalizeAmbientVolumes(cur.ambientVolumes);
     if (rawAmb && typeof rawAmb === 'object') {
       for (const ch of VALID_AMBIENT) {
         const val = asNumber(rawAmb[ch], 0, 1);

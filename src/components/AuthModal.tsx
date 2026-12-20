@@ -7,6 +7,7 @@ import type { DeskData } from '../types/desk';
 interface AuthModalProps {
   initialMode?: 'login' | 'signup';
   guestDesk: DeskData;
+  defaultImportGuest?: boolean;
   onSuccess: (payload: {
     user: PublicUser;
     snapshot: ServerDeskSnapshot;
@@ -19,6 +20,7 @@ interface AuthModalProps {
 export function AuthModal({
   initialMode = 'login',
   guestDesk,
+  defaultImportGuest = false,
   onSuccess,
   onClose,
 }: AuthModalProps) {
@@ -26,7 +28,9 @@ export function AuthModal({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [importGuest, setImportGuest] = useState(false);
+  const [importGuest, setImportGuest] = useState(
+    Boolean(defaultImportGuest && guestDesk.tasks.length > 0),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

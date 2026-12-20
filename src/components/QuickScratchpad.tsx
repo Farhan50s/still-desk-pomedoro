@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Plus, ArrowRight, X } from 'lucide-react';
 import type { ScratchItem } from '../types/desk';
 import { NewFeatureTag } from './NewFeatureTag';
+import { DemoUnlockBadge } from './DemoUnlockBadge';
 
 interface QuickScratchpadProps {
   items: ScratchItem[];
   isNew?: boolean;
+  demoMode?: boolean;
   onAdd: (text: string) => void;
   onPromoteToTask: (id: string) => void;
   onDelete: (id: string) => void;
@@ -14,6 +16,7 @@ interface QuickScratchpadProps {
 export function QuickScratchpad({
   items,
   isNew = false,
+  demoMode = false,
   onAdd,
   onPromoteToTask,
   onDelete,
@@ -37,7 +40,8 @@ export function QuickScratchpad({
         <div>
           <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
             <span>Brain Dump</span>
-            {isNew && <NewFeatureTag compact />}
+            <DemoUnlockBadge feature="scratchpad" show={demoMode} compact />
+            {isNew && !demoMode && <NewFeatureTag compact />}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
             Park stray thoughts without breaking focus
