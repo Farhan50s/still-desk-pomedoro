@@ -109,6 +109,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmStartFresh, setConfirmStartFresh] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [mcpInfo, setMcpInfo] = useState<McpInfoResponse | null>(null);
@@ -168,6 +169,10 @@ export function SettingsModal({
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (demoMode) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -786,8 +791,9 @@ export function SettingsModal({
                       {!confirmRegen ? (
                         <button
                           type="button"
+                          disabled={demoMode}
                           onClick={() => setConfirmRegen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                         >
                           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Regenerate token</span>
@@ -968,24 +974,27 @@ export function SettingsModal({
                 <PWAInstallButton />
                 <button
                   type="button"
+                  disabled={demoMode}
                   onClick={onExportJson}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export backup (JSON)</span>
                 </button>
                 <button
                   type="button"
+                  disabled={demoMode}
                   onClick={onExportCsv}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export pomodoros (CSV)</span>
                 </button>
                 <button
                   type="button"
+                  disabled={demoMode}
                   onClick={() => fileRef.current?.click()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   <span>Import backup</span>
@@ -993,6 +1002,7 @@ export function SettingsModal({
                 <input
                   ref={fileRef}
                   type="file"
+                  disabled={demoMode}
                   accept=".json,application/json"
                   onChange={handleFileChange}
                   className="hidden"
@@ -1000,32 +1010,67 @@ export function SettingsModal({
               </div>
 
               <div className="border-t border-[var(--border)] pt-5 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onStartFresh}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent-focus)]" />
-                  <span>Start fresh</span>
-                </button>
+                {!confirmStartFresh ? (
+                  <button
+                    type="button"
+                    disabled={demoMode}
+                    data-testid="settings-start-fresh-btn"
+                    onClick={() => {
+                      setConfirmClear(false);
+                      setConfirmStartFresh(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent-focus)]" />
+                    <span>Start fresh</span>
+                  </button>
+                ) : (
+                  <div className="inline-flex flex-wrap items-center gap-2" data-testid="settings-start-fresh-confirm">
+                    <span className="text-xs text-rose-600 dark:text-rose-400">
+                      Reset progress to Lv. 1?
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="settings-start-fresh-confirm-btn"
+                      onClick={() => {
+                        onStartFresh();
+                        setConfirmStartFresh(false);
+                      }}
+                      className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-start-fresh-cancel-btn"
+                      onClick={() => setConfirmStartFresh(false)}
+                      className="rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
 
                 <button
                   type="button"
-                  onClick={() => {
-                    onResetDemoData();
-                    onNotify('Starter desk data restored.');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  disabled={demoMode}
+                  data-testid="settings-preview-overview-btn"
+                  onClick={onResetDemoData}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Load example tasks</span>
+                  <span>Preview example overview</span>
                 </button>
 
                 {!confirmClear ? (
                   <button
                     type="button"
-                    onClick={() => setConfirmClear(true)}
-                    className="rounded-xl px-4 py-2 text-xs font-medium text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                    disabled={demoMode}
+                    onClick={() => {
+                      setConfirmStartFresh(false);
+                      setConfirmClear(true);
+                    }}
+                    className="rounded-xl px-4 py-2 text-xs font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     Clear all data
                   </button>
@@ -1053,6 +1098,11 @@ export function SettingsModal({
                   </div>
                 )}
               </div>
+              {demoMode && (
+                <p className="text-xs text-[var(--text-muted)]">
+                  Data changes are disabled while viewing Example Overview. Return to your desk from the banner above to manage backups or reset progress.
+                </p>
+              )}
             </div>
           )}
         </div>

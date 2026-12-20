@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, X, Plug, Sparkles } from 'lucide-react';
+import { Check, X, Plug } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   createZeroAmbientVolumes,
@@ -62,6 +62,14 @@ import { clearPrivateClientCaches } from './utils/clientCache';
 import { createEmptyDeskData, createSeedData } from './utils/seedData';
 import { calmAudio } from './utils/audio';
 import { resolveGlobalShortcut } from './utils/shortcuts';
+import {
+  READ_ONLY_PREVIEW_NOTICE,
+  cloneDeskSnapshot,
+  hasDeskProgress,
+  shouldPersistLocally,
+  shouldSyncToServer,
+  type SavedRealDeskSnapshot,
+} from './utils/previewGuard';
 import {
   requestWakeLock,
   sendDeskNotification,
@@ -177,6 +185,13 @@ export default function App() {
   const [authDefaultImportGuest, setAuthDefaultImportGuest] = useState(false);
   const [revealedMcpToken, setRevealedMcpToken] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
+  const [previewReturnInfo, setPreviewReturnInfo] = useState<{
+    level: number;
+    hasRealProgress: boolean;
+  } | null>(null);
+  const demoModeRef = useRef(false);
+  demoModeRef.current = demoMode;
+  const savedRealStateRef = useRef<SavedRealDeskSnapshot | null>(null);
   const [welcomeDismissed, setWelcomeDismissed] = useState(
     () => readWelcomeChoice() !== null,
   );
@@ -237,6 +252,15 @@ export default function App() {
     }, isAgent ? 4200 : 3200);
   }, []);
 
+  const blockIfPreview = useCallback(
+    (message = READ_ONLY_PREVIEW_NOTICE): boolean => {
+      if (!demoModeRef.current) return false;
+      notify(message);
+      return true;
+    },
+    [notify],
+  );
+
   const markMcpActivity = useCallback(() => {
     setMcpRecentActive(true);
     if (mcpActiveTimeoutRef.current !== null) {
@@ -247,16 +271,19 @@ export default function App() {
     }, 60_000);
   }, []);
 
-  // Persist desk data locally ONLY in Guest Mode after auth check finishes
-  // Persist desk locally ONLY in real Guest Mode (never in Demo Mode or signed-in accounts)
+  // Persist desk locally ONLY in real Guest Mode (never in read-only Example Overview or signed-in accounts)
   useEffect(() => {
-    if (!authChecked || user || demoMode) return;
+    if (!shouldPersistLocally({ authChecked, isSignedIn: Boolean(user), isPreviewMode: demoMode })) {
+      return;
+    }
     saveDeskData(desk);
   }, [authChecked, desk, user, demoMode]);
 
   // Persist timer runtime locally ONLY in real Guest Mode after auth check finishes
   useEffect(() => {
-    if (!authChecked || user || demoMode) return;
+    if (!shouldPersistLocally({ authChecked, isSignedIn: Boolean(user), isPreviewMode: demoMode })) {
+      return;
+    }
     saveTimerRuntime({
       mode,
       totalSeconds,
@@ -283,6 +310,9 @@ export default function App() {
           clearStoredDeskData([ownQueueKey, WELCOME_CHOICE_KEY]);
           void clearPrivateClientCaches();
           setHasPendingSync(Boolean(readQueuedDeskSync(authedUser.id)));
+          savedRealStateRef.current = null;
+          setPreviewReturnInfo(null);
+          demoModeRef.current = false;
           setDemoMode(false);
           setSelectedNoteId(null);
           setPendingReflectionSessionId(null);
@@ -346,6 +376,37 @@ export default function App() {
     [clearActiveTimerInterval],
   );
 
+  const stashServerSnapshotForPreview = useCallback((snapshot: ServerDeskSnapshot) => {
+    const isFlow = snapshot.timer.mode === 'flowtime';
+    const nextLevel = computeJourneyProgress(
+      snapshot.desk.sessions,
+      false,
+      snapshot.desk.totalXp,
+    ).currentLevel.level;
+    savedRealStateRef.current = {
+      desk: cloneDeskSnapshot(snapshot.desk),
+      activeView: snapshot.activeView,
+      mode: snapshot.timer.mode,
+      totalSeconds: snapshot.timer.totalSeconds,
+      remainingSeconds: isFlow
+        ? 0
+        : snapshot.timer.isRunning && snapshot.timer.endTimestampMs !== null
+          ? calculateRemainingFromEnd(snapshot.timer.endTimestampMs, Date.now())
+          : snapshot.timer.remainingSeconds,
+      elapsedSeconds: isFlow ? snapshot.timer.remainingSeconds : 0,
+      cycleCount: snapshot.timer.cycleCount,
+      isRunning: snapshot.timer.isRunning,
+      endTimestampMs: !isFlow && snapshot.timer.isRunning ? snapshot.timer.endTimestampMs : null,
+      flowStartTimestampMs: null,
+      realLevel: nextLevel,
+      hasRealProgress: true,
+    };
+    setPreviewReturnInfo({ level: nextLevel, hasRealProgress: true });
+    if (snapshot.lastAgentAction) {
+      setLastAgentAction(snapshot.lastAgentAction);
+    }
+  }, []);
+
   // Subscribe to isolated per-user SSE updates ONLY when signed in (avoids 401 noise in Guest Mode)
   useEffect(() => {
     if (!user) {
@@ -365,7 +426,11 @@ export default function App() {
           snapshot?: ServerDeskSnapshot;
         };
         if (data.snapshot) {
-          applyServerSnapshot(data.snapshot);
+          if (demoModeRef.current) {
+            stashServerSnapshotForPreview(data.snapshot);
+          } else {
+            applyServerSnapshot(data.snapshot);
+          }
         }
       } catch {
         // Ignore malformed payloads
@@ -380,6 +445,11 @@ export default function App() {
           snapshot: ServerDeskSnapshot;
           uiActions?: AgentActionEvent[];
         };
+        if (demoModeRef.current) {
+          stashServerSnapshotForPreview(data.snapshot);
+          markMcpActivity();
+          return;
+        }
         applyServerSnapshot(data.snapshot);
         markMcpActivity();
         if (data.snapshot.lastAgentAction) {
@@ -416,7 +486,11 @@ export default function App() {
         const data = JSON.parse((evt as MessageEvent<string>).data) as {
           snapshot: ServerDeskSnapshot;
         };
-        applyServerSnapshot(data.snapshot);
+        if (demoModeRef.current) {
+          stashServerSnapshotForPreview(data.snapshot);
+        } else {
+          applyServerSnapshot(data.snapshot);
+        }
       } catch {
         // Ignore malformed event payloads
       }
@@ -426,7 +500,7 @@ export default function App() {
       window.clearTimeout(fallbackTimer);
       es.close();
     };
-  }, [user, applyServerSnapshot, notify, markMcpActivity]);
+  }, [user, applyServerSnapshot, stashServerSnapshotForPreview, notify, markMcpActivity]);
 
   // Flush queued signed-in changes whenever connectivity returns
   const flushUserOfflineQueue = useCallback(
@@ -469,11 +543,20 @@ export default function App() {
   // Debounced sync of user-initiated changes to the isolated backend store (signed-in only)
   // Queues the latest snapshot locally if offline or unreachable so it replays on reconnect.
   useEffect(() => {
-    if (!user || !hydratedRef.current || suppressSyncRef.current) return;
+    if (
+      !shouldSyncToServer({
+        isSignedIn: Boolean(user),
+        isHydrated: hydratedRef.current,
+        suppressSync: suppressSyncRef.current,
+        isPreviewMode: demoMode,
+      })
+    ) {
+      return;
+    }
     if (syncTimeoutRef.current !== null) {
       window.clearTimeout(syncTimeoutRef.current);
     }
-    const activeUserId = user.id;
+    const activeUserId = user!.id;
     const payload = {
       activeView,
       timer: {
@@ -488,6 +571,7 @@ export default function App() {
     };
 
     syncTimeoutRef.current = window.setTimeout(() => {
+      if (demoModeRef.current || suppressSyncRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         enqueueDeskSync(activeUserId, clientIdRef.current, payload);
         setHasPendingSync(true);
@@ -524,7 +608,7 @@ export default function App() {
         window.clearTimeout(syncTimeoutRef.current);
       }
     };
-  }, [user, desk, activeView, mode, totalSeconds, isRunning, cycleCount, pausedSyncToken]);
+  }, [user, demoMode, desk, activeView, mode, totalSeconds, isRunning, cycleCount, pausedSyncToken]);
 
   // Sync 3-theme classes (Light Mist / Warm Paper / Evening Pine) & browser theme-color status bar
   const activeTheme: DeskTheme = resolveActiveTheme(desk.settings);
@@ -534,11 +618,11 @@ export default function App() {
     updateThemeColorMeta(activeTheme);
   }, [activeTheme]);
 
-  // Sync Web Audio ambient soundscapes
+  // Sync Web Audio ambient soundscapes (forced silent in read-only Example Overview)
   useEffect(() => {
     calmAudio.syncAmbient(
       desk.settings.ambientVolumes,
-      desk.settings.ambientMuted,
+      demoMode ? true : desk.settings.ambientMuted,
       {
         warmth: desk.settings.ambientWarmth,
         drift: desk.settings.ambientDrift,
@@ -546,6 +630,7 @@ export default function App() {
       },
     );
   }, [
+    demoMode,
     desk.settings.ambientVolumes,
     desk.settings.ambientMuted,
     desk.settings.ambientWarmth,
@@ -672,6 +757,7 @@ export default function App() {
 
   // Keep 24-hour "New" unlock badges automatically pruned & expiring cleanly
   useEffect(() => {
+    if (demoMode) return;
     const pruneNow = () => {
       const now = Date.now();
       setBadgeClockMs(now);
@@ -688,7 +774,7 @@ export default function App() {
     pruneNow();
     const id = window.setInterval(pruneNow, 60_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [demoMode]);
 
   const newFeatures = useMemo(
     () => getActiveNewFeaturesSet(desk.unlockBadges, badgeClockMs),
@@ -975,6 +1061,7 @@ export default function App() {
   ]);
 
   const handleToggleRun = useCallback(() => {
+    if (blockIfPreview()) return;
     if (mode === 'flowtime') {
       if (isRunning) {
         flowStartTimestampRef.current = null;
@@ -997,10 +1084,11 @@ export default function App() {
       endTimestampRef.current = Date.now() + startFrom * 1000;
       setIsRunning(true);
     }
-  }, [mode, isRunning, remainingSeconds, totalSeconds]);
+  }, [blockIfPreview, mode, isRunning, remainingSeconds, totalSeconds]);
 
   const handleSelectMode = useCallback(
     (nextMode: TimerMode) => {
+      if (blockIfPreview()) return;
       clearActiveTimerInterval();
       halfwayFiredRef.current = false;
       lastTickSecondRef.current = null;
@@ -1019,10 +1107,11 @@ export default function App() {
       setIsRunning(transition.isRunning);
       setPausedSyncToken((n) => n + 1);
     },
-    [clearActiveTimerInterval, mode, isRunning, desk.settings],
+    [blockIfPreview, clearActiveTimerInterval, mode, isRunning, desk.settings],
   );
 
   const handleReset = useCallback(() => {
+    if (blockIfPreview()) return;
     clearActiveTimerInterval();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
@@ -1037,9 +1126,10 @@ export default function App() {
       setRemainingSeconds(secs);
     }
     setPausedSyncToken((n) => n + 1);
-  }, [clearActiveTimerInterval, mode, desk.settings]);
+  }, [blockIfPreview, clearActiveTimerInterval, mode, desk.settings]);
 
   const handleFinishFlowtime = useCallback(() => {
+    if (blockIfPreview()) return;
     const secs = elapsedRef.current;
     if (secs < 60) {
       notify('Flow for at least 1 minute to log a session and earn a break.');
@@ -1101,9 +1191,10 @@ export default function App() {
       setIsRunning(false);
     }
     notify(`Logged ${loggedMinutes}m flowtime · earned a ${earnedBreakMin}m break.`);
-  }, [clearActiveTimerInterval, activeTask, desk.settings, notify, rawLevelProgress.currentLevel.level]);
+  }, [blockIfPreview, clearActiveTimerInterval, activeTask, desk.settings, notify, rawLevelProgress.currentLevel.level]);
 
   const handleToggleMiniTimer = useCallback(async () => {
+    if (blockIfPreview()) return;
     if (miniTimerRef.current) {
       miniTimerRef.current.close();
       miniTimerRef.current = null;
@@ -1144,7 +1235,7 @@ export default function App() {
     } catch {
       notify('Could not open floating mini timer.');
     }
-  }, [mode, isRunning, activeTask, notify]);
+  }, [blockIfPreview, mode, isRunning, activeTask, notify]);
 
   // Listen to mini timer control events so PiP always calls fresh state handlers
   useEffect(() => {
@@ -1159,6 +1250,7 @@ export default function App() {
   }, [handleToggleRun, handleReset]);
 
   const handleCycleTheme = useCallback(() => {
+    if (blockIfPreview()) return;
     const unlockedThemes: DeskTheme[] = ['light'];
     if (paperThemeUnlocked) unlockedThemes.push('paper');
     if (darkThemeUnlocked) unlockedThemes.push('dark');
@@ -1173,17 +1265,19 @@ export default function App() {
       ...prev,
       settings: { ...prev.settings, theme: next, darkMode: next === 'dark' },
     }));
-  }, [desk.settings, paperThemeUnlocked, darkThemeUnlocked, notify]);
+  }, [blockIfPreview, desk.settings, paperThemeUnlocked, darkThemeUnlocked, notify]);
 
   const handleSkip = useCallback(() => {
+    if (blockIfPreview()) return;
     clearActiveTimerInterval();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
     completeSessionRef.current(mode, true);
-  }, [clearActiveTimerInterval, mode]);
+  }, [blockIfPreview, clearActiveTimerInterval, mode]);
 
   const handleAdjustSeconds = useCallback(
     (delta: number) => {
+      if (blockIfPreview()) return;
       setRemainingSeconds((prev) => {
         const next = Math.max(60, Math.min(120 * 60, prev + delta));
         if (isRunning && endTimestampRef.current !== null) {
@@ -1194,11 +1288,12 @@ export default function App() {
       });
       setPausedSyncToken((n) => n + 1);
     },
-    [isRunning],
+    [blockIfPreview, isRunning],
   );
 
   const handleUpdateSettings = useCallback(
     (partial: Partial<DeskSettings>) => {
+      if (blockIfPreview()) return;
       setDesk((prev) => {
         const nextSettings = { ...prev.settings, ...partial };
         if (
@@ -1214,11 +1309,12 @@ export default function App() {
         return { ...prev, settings: nextSettings };
       });
     },
-    [isRunning, mode],
+    [blockIfPreview, isRunning, mode],
   );
 
   const handleChangeAmbientVolume = useCallback(
     (id: AmbientChannelId, volume: number) => {
+      if (blockIfPreview()) return;
       setDesk((prev) => ({
         ...prev,
         settings: {
@@ -1231,10 +1327,11 @@ export default function App() {
         },
       }));
     },
-    [],
+    [blockIfPreview],
   );
 
   const handleResetAmbient = useCallback(() => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       settings: {
@@ -1242,13 +1339,14 @@ export default function App() {
         ambientVolumes: createZeroAmbientVolumes(),
       },
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handlePreviewChime = useCallback(
     (tone: ChimeTone) => {
+      if (blockIfPreview()) return;
       calmAudio.playChime(tone, desk.settings.chimeVolume, 'end');
     },
-    [desk.settings.chimeVolume],
+    [blockIfPreview, desk.settings.chimeVolume],
   );
 
   // Task handlers
@@ -1260,6 +1358,7 @@ export default function App() {
       note = '',
       priority = false,
     ) => {
+      if (blockIfPreview()) return;
       const task: Task = {
         id: makeId('task'),
         title,
@@ -1278,27 +1377,30 @@ export default function App() {
         activeTaskId: prev.activeTaskId ?? task.id,
       }));
     },
-    [],
+    [blockIfPreview],
   );
 
   const handleUpdateTask = useCallback((id: string, partial: Partial<Task>) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) => (t.id === id ? { ...t, ...partial } : t)),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleToggleTaskComplete = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
         t.id === id ? { ...t, completed: !t.completed } : t,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleIncrementPomodoro = useCallback(
     (id: string) => {
+      if (blockIfPreview()) return;
       const target = desk.tasks.find((t) => t.id === id);
       if (!target) return;
       const newSession: FocusSession = {
@@ -1330,10 +1432,11 @@ export default function App() {
       });
       notify(`Logged 1 pomodoro for "${target.title}".`);
     },
-    [desk.tasks, desk.settings.focusMinutes, notify, rawLevelProgress.currentLevel.level],
+    [blockIfPreview, desk.tasks, desk.settings.focusMinutes, notify, rawLevelProgress.currentLevel.level],
   );
 
   const handleDeleteTask = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => {
       const remaining = prev.tasks.filter((t) => t.id !== id);
       return {
@@ -1345,9 +1448,10 @@ export default function App() {
             : prev.activeTaskId,
       };
     });
-  }, []);
+  }, [blockIfPreview]);
 
   const handleMoveTask = useCallback((id: string, direction: 'up' | 'down') => {
+    if (blockIfPreview()) return;
     setDesk((prev) => {
       const index = prev.tasks.findIndex((t) => t.id === id);
       if (index === -1) return prev;
@@ -1358,9 +1462,10 @@ export default function App() {
       copy.splice(nextIndex, 0, item);
       return { ...prev, tasks: copy };
     });
-  }, []);
+  }, [blockIfPreview]);
 
   const handleClearCompletedTasks = useCallback(() => {
+    if (blockIfPreview()) return;
     setDesk((prev) => {
       const remaining = prev.tasks.filter((t) => !t.completed);
       return {
@@ -1373,9 +1478,10 @@ export default function App() {
       };
     });
     notify('Cleared completed tasks.');
-  }, [notify]);
+  }, [blockIfPreview, notify]);
 
   const handleAddSubtask = useCallback((taskId: string, title: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
@@ -1390,9 +1496,10 @@ export default function App() {
           : t,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleToggleSubtask = useCallback((taskId: string, subtaskId: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
@@ -1406,9 +1513,10 @@ export default function App() {
           : t,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleDeleteSubtask = useCallback((taskId: string, subtaskId: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
@@ -1417,10 +1525,11 @@ export default function App() {
           : t,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   // Scratchpad handlers
   const handleAddScratch = useCallback((text: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       scratchpad: [
@@ -1428,10 +1537,11 @@ export default function App() {
         ...prev.scratchpad,
       ],
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handlePromoteScratch = useCallback(
     (id: string) => {
+      if (blockIfPreview()) return;
       const item = desk.scratchpad.find((s) => s.id === id);
       if (!item) return;
       const newTask: Task = {
@@ -1454,19 +1564,21 @@ export default function App() {
       }));
       notify('Moved thought to your task checklist.');
     },
-    [desk.scratchpad, notify],
+    [blockIfPreview, desk.scratchpad, notify],
   );
 
   const handleDeleteScratch = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       scratchpad: prev.scratchpad.filter((s) => s.id !== id),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   // Notes handlers
   const handleCreateNote = useCallback(
     (template?: { title: string; content: string; category: TaskCategory | 'Journal' }) => {
+      if (blockIfPreview()) return '';
       const id = makeId('note');
       const now = new Date().toISOString();
       const note: StudyNote = {
@@ -1481,27 +1593,30 @@ export default function App() {
       setDesk((prev) => ({ ...prev, notes: [note, ...prev.notes] }));
       return id;
     },
-    [],
+    [blockIfPreview],
   );
 
   const handleUpdateNote = useCallback((id: string, partial: Partial<StudyNote>) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       notes: prev.notes.map((n) =>
         n.id === id ? { ...n, ...partial, updatedAt: new Date().toISOString() } : n,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleDeleteNote = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       notes: prev.notes.filter((n) => n.id !== id),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   // Tag CRUD handlers
   const handleAddTag = useCallback((name: string, color: TagColorId) => {
+    if (blockIfPreview()) return;
     const newTag: DeskTag = {
       id: makeId('tag'),
       name,
@@ -1509,19 +1624,21 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
     setDesk((prev) => ({ ...prev, tags: [...(prev.tags ?? []), newTag] }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleUpdateTag = useCallback(
     (id: string, partial: Partial<Pick<DeskTag, 'name' | 'color'>>) => {
+      if (blockIfPreview()) return;
       setDesk((prev) => ({
         ...prev,
         tags: (prev.tags ?? []).map((t) => (t.id === id ? { ...t, ...partial } : t)),
       }));
     },
-    [],
+    [blockIfPreview],
   );
 
   const handleDeleteTag = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       tags: (prev.tags ?? []).filter((t) => t.id !== id),
@@ -1536,7 +1653,7 @@ export default function App() {
           : n,
       ),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   // Task ↔ Note link jump/create
   const handleOpenOrCreateLinkedNote = useCallback(
@@ -1547,6 +1664,7 @@ export default function App() {
         setActiveView('notes');
         return;
       }
+      if (blockIfPreview()) return;
       const id = makeId('note');
       const now = new Date().toISOString();
       const note: StudyNote = {
@@ -1565,7 +1683,7 @@ export default function App() {
       setActiveView('notes');
       notify(`Created linked note for "${task.title}".`);
     },
-    [desk.notes, notify],
+    [blockIfPreview, desk.notes, notify],
   );
 
   // Manual session log & delete
@@ -1576,6 +1694,7 @@ export default function App() {
       category: TaskCategory | 'General';
       reflection: string;
     }) => {
+      if (blockIfPreview()) return;
       const session: FocusSession = {
         id: makeId('sess'),
         mode: 'focus',
@@ -1599,18 +1718,20 @@ export default function App() {
       });
       notify('Pomodoro added to your log.');
     },
-    [notify],
+    [blockIfPreview, notify],
   );
 
   const handleDeleteSession = useCallback((id: string) => {
+    if (blockIfPreview()) return;
     setDesk((prev) => ({
       ...prev,
       sessions: prev.sessions.filter((s) => s.id !== id),
     }));
-  }, []);
+  }, [blockIfPreview]);
 
   const handleSaveReflection = (e: React.FormEvent) => {
     e.preventDefault();
+    if (blockIfPreview()) return;
     if (pendingReflectionSessionId && reflectionDraft.trim()) {
       setDesk((prev) => ({
         ...prev,
@@ -1628,6 +1749,7 @@ export default function App() {
 
   // Export / Import
   const handleExportJson = () => {
+    if (blockIfPreview()) return;
     triggerDownload(
       `stilldesk-backup-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify(desk, null, 2),
@@ -1637,6 +1759,7 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
+    if (blockIfPreview()) return;
     triggerDownload(
       `stilldesk-sessions-${new Date().toISOString().slice(0, 10)}.csv`,
       buildSessionsCsv(desk.sessions),
@@ -1646,6 +1769,7 @@ export default function App() {
   };
 
   const handleImportJson = (raw: string): boolean => {
+    if (blockIfPreview()) return false;
     const parsed = parseImportedDeskJson(raw);
     if (!parsed) return false;
     setDesk(parsed);
@@ -1657,6 +1781,7 @@ export default function App() {
 
   // Account & Start Fresh handlers
   const handleStartFresh = useCallback(() => {
+    if (blockIfPreview()) return;
     clearActiveTimerInterval();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
@@ -1669,7 +1794,13 @@ export default function App() {
     setTotalSeconds(secs);
     setRemainingSeconds(secs);
     notify('Started fresh with a clean desk.');
-  }, [clearActiveTimerInterval, desk.settings, notify]);
+  }, [blockIfPreview, clearActiveTimerInterval, desk.settings, notify]);
+
+  const handleClearAllData = useCallback(() => {
+    if (blockIfPreview()) return;
+    setDesk((prev) => createEmptyDeskData(prev.settings));
+    handleReset();
+  }, [blockIfPreview, handleReset]);
 
   const handleAuthSuccess = useCallback(
     (payload: {
@@ -1701,6 +1832,9 @@ export default function App() {
       setPaletteOpen(false);
       setHasPendingSync(false);
       setIsSyncingQueue(false);
+      savedRealStateRef.current = null;
+      setPreviewReturnInfo(null);
+      demoModeRef.current = false;
       setDemoMode(false);
       setAuthDefaultImportGuest(false);
       setWelcomeDismissed(true);
@@ -1747,6 +1881,9 @@ export default function App() {
 
     const freshDesk = createEmptyDeskData();
     const freshSeconds = getModeDurationSeconds('focus', freshDesk.settings);
+    savedRealStateRef.current = null;
+    setPreviewReturnInfo(null);
+    demoModeRef.current = false;
     setUser(null);
     setDemoMode(false);
     setAuthDefaultImportGuest(false);
@@ -1780,16 +1917,52 @@ export default function App() {
   }, [clearActiveTimerInterval, notify]);
 
   const handleEnterDemo = useCallback(() => {
-    saveWelcomeChoice('demo');
+    if (syncTimeoutRef.current !== null) {
+      window.clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+
+    const alreadyInPreview = demoModeRef.current;
+    const realHasProgress = Boolean(user) || hasDeskProgress(desk);
+
+    if (!alreadyInPreview) {
+      const realLevel = computeJourneyProgress(
+        desk.sessions,
+        false,
+        desk.totalXp,
+      ).currentLevel.level;
+      savedRealStateRef.current = {
+        desk: cloneDeskSnapshot(desk),
+        activeView,
+        mode,
+        totalSeconds,
+        remainingSeconds: remainingRef.current,
+        elapsedSeconds: elapsedRef.current,
+        cycleCount,
+        isRunning,
+        endTimestampMs: mode !== 'flowtime' && isRunning ? endTimestampRef.current : null,
+        flowStartTimestampMs: mode === 'flowtime' && isRunning ? flowStartTimestampRef.current : null,
+        realLevel,
+        hasRealProgress: realHasProgress,
+      };
+      setPreviewReturnInfo({ level: realLevel, hasRealProgress: realHasProgress });
+    }
+
+    if (!user && !realHasProgress && !alreadyInPreview) {
+      saveWelcomeChoice('demo');
+    }
     setWelcomeDismissed(true);
     clearActiveTimerInterval();
+    calmAudio.stopAllAmbient();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
     const currentTheme = activeTheme;
     const demoDesk = createSeedData();
     demoDesk.settings.theme = currentTheme;
     demoDesk.settings.darkMode = currentTheme === 'dark';
+    demoDesk.settings.ambientMuted = true;
     const focusSecs = getModeDurationSeconds('focus', demoDesk.settings);
+    demoModeRef.current = true;
     setDemoMode(true);
     setDesk(demoDesk);
     setActiveView('focus');
@@ -1803,14 +1976,133 @@ export default function App() {
     setPendingReflectionSessionId(null);
     setReflectionDraft('');
     setJourneyModal(null);
+    setSettingsOpen(false);
     setPaletteOpen(false);
-    notify('Demo Mode active — all Quiet Journey tools are open to explore.');
-  }, [activeTheme, clearActiveTimerInterval, notify]);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0 });
+    }
+    notify(
+      user || realHasProgress
+        ? 'Example Overview (read-only) — your progress is safely saved.'
+        : 'Example Overview (read-only) — browse unlocked Lv. 12 layouts.',
+    );
+  }, [
+    activeTheme,
+    activeView,
+    clearActiveTimerInterval,
+    cycleCount,
+    desk,
+    isRunning,
+    mode,
+    notify,
+    totalSeconds,
+    user,
+  ]);
+
+  const handleExitDemoToReal = useCallback(async () => {
+    if (syncTimeoutRef.current !== null) {
+      window.clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+    suppressSyncRef.current = true;
+    clearActiveTimerInterval();
+    calmAudio.stopAllAmbient();
+
+    const saved = savedRealStateRef.current;
+    savedRealStateRef.current = null;
+    setPreviewReturnInfo(null);
+    setSelectedNoteId(null);
+    setPendingReflectionSessionId(null);
+    setReflectionDraft('');
+    setJourneyModal(null);
+    setZenOpen(false);
+    setBreathingOpen(false);
+    setSoundDrawerOpen(false);
+    setSettingsOpen(false);
+    setPaletteOpen(false);
+    demoModeRef.current = false;
+    setDemoMode(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0 });
+    }
+
+    if (saved) {
+      const now = Date.now();
+      const isFlow = saved.mode === 'flowtime';
+      setDesk(cloneDeskSnapshot(saved.desk));
+      setActiveView(saved.activeView);
+      setMode(saved.mode);
+      setTotalSeconds(saved.totalSeconds);
+      setCycleCount(saved.cycleCount);
+      if (isFlow) {
+        const liveElapsed =
+          saved.isRunning && saved.flowStartTimestampMs !== null
+            ? calculateElapsedFromStart(saved.flowStartTimestampMs, now)
+            : saved.elapsedSeconds;
+        setElapsedSeconds(liveElapsed);
+        setRemainingSeconds(0);
+        endTimestampRef.current = null;
+        flowStartTimestampRef.current =
+          saved.isRunning && saved.flowStartTimestampMs !== null
+            ? saved.flowStartTimestampMs
+            : null;
+        setIsRunning(saved.isRunning);
+      } else {
+        const liveRemaining =
+          saved.isRunning && saved.endTimestampMs !== null
+            ? calculateRemainingFromEnd(saved.endTimestampMs, now)
+            : saved.remainingSeconds;
+        const stillRunning = saved.isRunning && liveRemaining > 0;
+        setRemainingSeconds(Math.max(0, liveRemaining));
+        setElapsedSeconds(0);
+        endTimestampRef.current = stillRunning ? saved.endTimestampMs : null;
+        flowStartTimestampRef.current = null;
+        setIsRunning(stillRunning);
+      }
+      window.setTimeout(() => {
+        suppressSyncRef.current = false;
+      }, 350);
+      notify(
+        user
+          ? `Returned to your Lv. ${saved.realLevel} account.`
+          : `Returned to your Lv. ${saved.realLevel} desk.`,
+      );
+      return;
+    }
+
+    // Defensive fallback if signed in and stashed snapshot is somehow missing
+    if (user) {
+      try {
+        const res = await fetch('/api/desk');
+        if (res.ok) {
+          const data = (await res.json()) as { snapshot?: ServerDeskSnapshot };
+          if (data.snapshot) {
+            applyServerSnapshot(data.snapshot);
+            notify('Returned to your account.');
+            return;
+          }
+        }
+      } catch {
+        // Fall through to safe release
+      }
+    }
+    window.setTimeout(() => {
+      suppressSyncRef.current = false;
+    }, 350);
+  }, [applyServerSnapshot, clearActiveTimerInterval, notify, user]);
 
   const handleExitDemoToFresh = useCallback(() => {
+    if (user || savedRealStateRef.current?.hasRealProgress) {
+      void handleExitDemoToReal();
+      return;
+    }
+    savedRealStateRef.current = null;
+    setPreviewReturnInfo(null);
+    demoModeRef.current = false;
     saveWelcomeChoice('guest');
     setWelcomeDismissed(true);
     clearActiveTimerInterval();
+    calmAudio.stopAllAmbient();
     endTimestampRef.current = null;
     flowStartTimestampRef.current = null;
     clearStoredDeskData([WELCOME_CHOICE_KEY, GUEST_BACKUP_DISMISSED_KEY]);
@@ -1838,8 +2130,8 @@ export default function App() {
     setBreathingOpen(false);
     setSoundDrawerOpen(false);
     setPaletteOpen(false);
-    notify('Left Demo Mode. Your desk is clean and ready.');
-  }, [activeTheme, clearActiveTimerInterval, notify]);
+    notify('Left Example Overview. Your desk is clean and ready.');
+  }, [activeTheme, clearActiveTimerInterval, handleExitDemoToReal, notify, user]);
 
   const handleWelcomeStartFresh = useCallback(() => {
     saveWelcomeChoice('guest');
@@ -1871,6 +2163,7 @@ export default function App() {
   }, []);
 
   const handleRegenerateMcpToken = useCallback(async () => {
+    if (blockIfPreview()) return;
     try {
       const res = await fetch('/api/auth/mcp-token/regenerate', {
         method: 'POST',
@@ -1899,7 +2192,7 @@ export default function App() {
     } catch {
       notify('Unable to reach server to regenerate token.');
     }
-  }, [notify]);
+  }, [blockIfPreview, notify]);
 
   // Global keyboard shortcuts (uses pure guard helper to ignore inputs, contenteditable, Command Palette, repeats, and modifier combos)
   useEffect(() => {
@@ -1949,18 +2242,23 @@ export default function App() {
           return;
         case 'toggleRun':
           e.preventDefault();
+          if (blockIfPreview()) return;
           handleToggleRun();
           return;
         case 'reset':
+          if (blockIfPreview()) return;
           handleReset();
           return;
         case 'skip':
+          if (blockIfPreview()) return;
           handleSkip();
           return;
         case 'selectMode':
+          if (blockIfPreview()) return;
           handleSelectMode(action.mode);
           return;
         case 'toggleMute':
+          if (blockIfPreview()) return;
           setDesk((prev) => {
             const nextMuted = !prev.settings.ambientMuted;
             notify(nextMuted ? 'Soundscape muted.' : 'Soundscape unmuted.');
@@ -1991,6 +2289,7 @@ export default function App() {
     soundscapeUnlocked,
     commandPaletteUnlocked,
     zenUnlocked,
+    blockIfPreview,
     handleToggleRun,
     handleReset,
     handleSkip,
@@ -2057,6 +2356,10 @@ export default function App() {
 
       {demoMode && (
         <DemoModeBanner
+          isSignedIn={Boolean(user)}
+          returnLevel={previewReturnInfo?.level ?? null}
+          hasSavedDesk={Boolean(previewReturnInfo?.hasRealProgress)}
+          onExitToReal={handleExitDemoToReal}
           onStartFresh={handleExitDemoToFresh}
           onSignIn={() => {
             setAuthDefaultImportGuest(false);
@@ -2095,17 +2398,6 @@ export default function App() {
                     {todayStats.todaySessions}/{desk.settings.dailyGoalPomodoros} pomodoros ({goalPct}%)
                   </span>
                 </div>
-
-                {!demoMode && (desk.tasks.length > 0 || desk.sessions.length > 0) && (
-                  <button
-                    type="button"
-                    onClick={handleStartFresh}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    <span>Start fresh</span>
-                  </button>
-                )}
               </div>
             )}
 
@@ -2223,9 +2515,10 @@ export default function App() {
                       activeTaskId={desk.activeTaskId}
                       isNew={newFeatures.has('tasks')}
                       demoMode={demoMode}
-                      onSelectActive={(id) =>
-                        setDesk((prev) => ({ ...prev, activeTaskId: id }))
-                      }
+                      onSelectActive={(id) => {
+                        if (blockIfPreview()) return;
+                        setDesk((prev) => ({ ...prev, activeTaskId: id }));
+                      }}
                       onToggleComplete={handleToggleTaskComplete}
                       onAddTask={(title, est, cat) => handleAddTask(title, est, cat)}
                       onIncrementPomodoro={handleIncrementPomodoro}
@@ -2275,6 +2568,7 @@ export default function App() {
               onIncrementPomodoro={handleIncrementPomodoro}
               onMoveTask={handleMoveTask}
               onFocusTask={(id) => {
+                if (blockIfPreview()) return;
                 setDesk((prev) => ({ ...prev, activeTaskId: id }));
                 handleSelectMode('focus');
                 setActiveView('focus');
@@ -2297,6 +2591,7 @@ export default function App() {
             onUpdateTag={handleUpdateTag}
             onDeleteTag={handleDeleteTag}
             onFocusTask={(id) => {
+              if (blockIfPreview()) return;
               setDesk((prev) => ({ ...prev, activeTaskId: id }));
               handleSelectMode('focus');
               setActiveView('focus');
@@ -2331,6 +2626,7 @@ export default function App() {
               initialSelectedNoteId={selectedNoteId}
               isSynced={Boolean(user)}
               onFocusTask={(id) => {
+                if (blockIfPreview()) return;
                 setDesk((prev) => ({ ...prev, activeTaskId: id }));
                 handleSelectMode('focus');
                 setActiveView('focus');
@@ -2345,10 +2641,12 @@ export default function App() {
 
       <footer className="mx-auto max-w-[1200px] px-5 pb-24 md:pb-10 pt-2 sm:px-8 text-center text-xs text-[var(--text-muted)]">
         Stilldesk ·{' '}
-        {user
-          ? 'Synced privately to your account.'
-          : demoMode
-            ? 'Demo Mode · sample data is not saved.'
+        {demoMode
+          ? user || previewReturnInfo?.hasRealProgress
+            ? 'Example Overview (read-only) · your progress is safely saved.'
+            : 'Example Overview (read-only) · sample data is not saved.'
+          : user
+            ? 'Synced privately to your account.'
             : 'Guest Mode · saved in your browser.'}
         <span className="desktop-hint">
           {' '}
@@ -2400,7 +2698,9 @@ export default function App() {
           celebratedLevel={journeyModal.level}
           newFeatures={newFeatures}
           unlockAllOverride={Boolean(desk.settings.unlockAllFeatures)}
+          demoMode={demoMode}
           onToggleUnlockAll={(next) => {
+            if (blockIfPreview()) return;
             handleUpdateSettings({ unlockAllFeatures: next });
             notify(next ? 'All Stilldesk features unlocked.' : 'Returned to guided unlocks.');
           }}
@@ -2424,7 +2724,9 @@ export default function App() {
               setActiveView('focus');
               setBreathingOpen(true);
             } else if (target === 'flowtime') {
-              handleSelectMode('flowtime');
+              if (!demoMode) {
+                handleSelectMode('flowtime');
+              }
               setActiveView('focus');
               window.requestAnimationFrame(() => {
                 document.getElementById('desk-timer-card')?.scrollIntoView({
@@ -2456,11 +2758,14 @@ export default function App() {
             }
           }}
           onLoadExamples={() => {
-            const seeded = createSeedData();
-            setDesk(seeded);
-            handleReset();
-            setJourneyModal(null);
-            notify('Loaded example desk with all tools unlocked.');
+            handleEnterDemo();
+          }}
+          onExitPreview={() => {
+            if (user || previewReturnInfo?.hasRealProgress) {
+              void handleExitDemoToReal();
+            } else {
+              setJourneyModal(null);
+            }
           }}
           onClose={() => {
             const wasCelebration = journeyModal.mode === 'celebration';
@@ -2493,14 +2798,10 @@ export default function App() {
           onExportCsv={handleExportCsv}
           onImportJson={handleImportJson}
           onResetDemoData={() => {
-            const seeded = createSeedData();
-            setDesk(seeded);
-            handleReset();
+            setSettingsOpen(false);
+            handleEnterDemo();
           }}
-          onClearAllData={() => {
-            setDesk((prev) => createEmptyDeskData(prev.settings));
-            handleReset();
-          }}
+          onClearAllData={handleClearAllData}
           onOpenJourney={() => setJourneyModal({ mode: 'roadmap' })}
           onClose={() => setSettingsOpen(false)}
           onNotify={notify}
@@ -2525,9 +2826,7 @@ export default function App() {
         !demoMode &&
         !welcomeDismissed &&
         !authModalOpen &&
-        desk.tasks.length === 0 &&
-        desk.sessions.length === 0 &&
-        desk.notes.length === 0 && (
+        !hasDeskProgress(desk) && (
           <WelcomePromptCard
             onStartFresh={handleWelcomeStartFresh}
             onSignIn={handleWelcomeSignIn}
@@ -2589,9 +2888,10 @@ export default function App() {
         onSkip={handleSkip}
         onSelectMode={handleSelectMode}
         onChangeView={setActiveView}
-        onSelectTask={(taskId) =>
-          setDesk((prev) => ({ ...prev, activeTaskId: taskId }))
-        }
+        onSelectTask={(taskId) => {
+          if (blockIfPreview()) return;
+          setDesk((prev) => ({ ...prev, activeTaskId: taskId }));
+        }}
         onEnterZen={() => setZenOpen(true)}
         onOpenSoundscape={() => setSoundDrawerOpen(true)}
         onToggleMute={() =>

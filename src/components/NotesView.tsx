@@ -112,7 +112,9 @@ export function NotesView({
           }
         : undefined,
     );
-    setSelectedId(id);
+    if (id) {
+      setSelectedId(id);
+    }
   };
 
   return (

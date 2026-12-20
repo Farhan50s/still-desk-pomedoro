@@ -32,9 +32,11 @@ interface JourneyModalProps {
   celebratedLevel?: JourneyLevelDef | null;
   newFeatures?: Set<UnlockFeatureId>;
   unlockAllOverride: boolean;
+  demoMode?: boolean;
   onToggleUnlockAll: (next: boolean) => void;
   onTryLevel?: (level: JourneyLevelDef) => void;
   onLoadExamples: () => void;
+  onExitPreview?: () => void;
   onClose: () => void;
 }
 
@@ -83,9 +85,11 @@ export function JourneyModal({
   celebratedLevel,
   newFeatures,
   unlockAllOverride,
+  demoMode = false,
   onToggleUnlockAll,
   onTryLevel,
   onLoadExamples,
+  onExitPreview,
   onClose,
 }: JourneyModalProps) {
   const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -669,7 +673,11 @@ export function JourneyModal({
 
         {/* Escape hatch for power users / portfolio visitors */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-subtle)]/40 px-6 py-4">
-          {unlockAllOverride ? (
+          {demoMode ? (
+            <span className="text-xs text-[var(--text-muted)]">
+              Read-only preview · unlocks disabled
+            </span>
+          ) : unlockAllOverride ? (
             <button
               type="button"
               onClick={() => onToggleUnlockAll(false)}
@@ -692,13 +700,25 @@ export function JourneyModal({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onLoadExamples}
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            Load example desk
-          </button>
+          {demoMode ? (
+            <button
+              type="button"
+              onClick={onExitPreview ?? onClose}
+              data-testid="journey-exit-preview"
+              className="rounded-xl bg-[var(--accent-focus)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-focus-hover)] cursor-pointer dark:text-[#0f1714]"
+            >
+              Exit example overview
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onLoadExamples}
+              data-testid="journey-preview-overview"
+              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Preview example overview
+            </button>
+          )}
         </div>
       </div>
     </div>
